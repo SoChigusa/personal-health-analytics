@@ -14,7 +14,17 @@ def test_figures(tmp_path):
         assert len(figs[plot.HRV].data) == 2
         assert len(figs["daily"].data) == 6
         assert len(figs["sleep"].data) == 4
-        assert len(figs["sleep-2026-01-05"].data) == 1
+        hyp = figs["hypnogram"]
+        assert [t.visible for t in hyp.data] == [True, False]
+        buttons = hyp.layout.updatemenus[0].buttons
+        assert [b.label for b in buttons] == ["2026-01-05", "2026-01-06"]
+        assert buttons[1].args[0]["visible"] == [False, True]
+        intervals = plot.load_intervals(db, "steps")
+        expected = intervals.groupby(intervals.local_time.dt.date).value.sum()
+        bars = figs["steps-daily"].data[0]
+        assert dict(zip(bars.customdata, bars.y)) == {
+            str(day): total for day, total in expected.items()
+        }
         assert len(figs["steps-daily"].data[0].x) == 2
         assert sum(figs["steps-hourly"].data[0].y) == sum(figs["steps"].data[0].y)
         stages = plot.load_sleep_stages(db, start="2026-01-06", end="2026-01-06")
@@ -45,5 +55,24 @@ def test_html(tmp_path):
     index = plot.render(path, tmp_path, cdn=True)
     assert index.read_text().count('src="https://cdn.plot.ly/') == 1
     assert len(list(index.parent.glob("*.html"))) == 9
+    assert not (index.parent / "plotly.min.js").exists()
+    local = plot.render(path, tmp_path)
+    assert (local.parent / "plotly.min.js").is_file()
+    for page in local.parent.glob("*.html"):
+        assert page.read_text().count('src="plotly.min.js"') == 1
     empty = plot.render(path, tmp_path, start="2027-01-01")
     assert "データなし" in empty.read_text()
+
+
+def test_daily_panels(tmp_path):
+    with closing(sqlite3.connect(demo.make_demo_db(tmp_path / "db", 4))) as db:
+        daily = plot.load_daily(db)
+    fig = plot.plot_daily(daily[daily.date != "2026-01-07"])
+    assert len(fig.layout.annotations) == 5
+    assert plot.AVG not in fig.to_json()
+    temps = [t for t in fig.data if t.name.startswith("睡眠時皮膚温")]
+    assert len(temps) == 2 and temps[0].yaxis == temps[1].yaxis
+    for trace in fig.data:
+        assert trace.mode == "lines+markers"
+        assert trace.y[2] is None
+        assert trace.connectgaps is False

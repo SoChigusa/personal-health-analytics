@@ -11,12 +11,9 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
 from .config import get_paths
+from .labels import AVG, HR, HRV, LABELS, RESP, RMSSD, TEMP
 from .schema import DB_FILENAME
 
-HR = "heart-rate"
-HRV = "heart-rate-variability"
-RMSSD = "rootMeanSquareOfSuccessiveDifferencesMilliseconds"
-AVG = "averageHeartRateVariabilityMilliseconds"
 DAILY = {
     "daily-resting-heart-rate": "安静時心拍数",
     "daily-heart-rate-variability": "日次 HRV",
@@ -24,7 +21,7 @@ DAILY = {
     "daily-respiratory-rate": "呼吸数",
     "daily-sleep-temperature-derivations": "睡眠時皮膚温",
 }
-TYPES = [HR, HRV, "sleep", "steps", *DAILY]
+TYPES = [HR, HRV, RESP, "sleep", "steps", *DAILY]
 
 
 def _local(utc, offset):
@@ -98,11 +95,14 @@ def _figure(title, unit, axis="現地時刻"):
 
 
 def _points(df, name, unit, gap_minutes=None):
+    daily = "date" in df.columns
     x, y, labels = [], [], []
     previous = offset = None
     for row in df.itertuples():
         instant = getattr(row, "time_utc", row.local_time)
         if (
+            daily and previous is not None and instant - previous > timedelta(days=1)
+        ) or (
             gap_minutes is not None
             and previous is not None
             and (
@@ -125,50 +125,92 @@ def _points(df, name, unit, gap_minutes=None):
         name=name,
         text=labels,
         connectgaps=False,
-        mode="lines+markers" if gap_minutes is not None else "markers",
+        mode="lines+markers" if daily or gap_minutes is not None else "markers",
         hovertemplate="%{text}<br>%{y} " + unit + "<extra>%{fullData.name}</extra>",
     )
 
 
 def plot_heart_rate(df, gap_minutes=15):
-    return _figure("心拍数", "心拍数 (bpm)").add_trace(
-        _points(df, "心拍数", "bpm", gap_minutes)
+    name, unit = LABELS[HR, "beatsPerMinute"]
+    return _figure(name, f"{name}（{unit}）").add_trace(
+        _points(df, name, unit, gap_minutes)
     )
 
 
 def plot_hrv(samples, daily):
     fig = _figure("心拍変動（HRV）", "HRV (ms)", "現地時刻 / 日付")
-    for df, field, name in [(samples, RMSSD, "RMSSD"), (daily, AVG, "日平均")]:
+    for df, kind, field in [(samples, HRV, RMSSD), (daily, "daily-" + HRV, AVG)]:
         subset = df[df.field == field]
         if not subset.empty:
-            fig.add_trace(_points(subset, name, "ms"))
+            fig.add_trace(_points(subset, *LABELS[kind, field]))
     return fig
 
 
+def _series(df):
+    for (kind, field, unit), rows in df.groupby(
+        ["data_type", "field", "unit"], dropna=False
+    ):
+        fallback = (field, unit if pd.notna(unit) else "単位不明")
+        name, display_unit = LABELS.get((kind, field), fallback)
+        yield kind, field, display_unit, _points(rows, name, display_unit)
+
+
 def plot_daily(df):
-    groups = list(df.groupby(["data_type", "field", "unit"], dropna=False))
-    titles = [f"{DAILY.get(t, t)} · {field}" for (t, field, _), _ in groups]
+    panels = {}
+    for kind, field, unit, trace in _series(df):
+        overlay = kind == TEMP and field in {
+            "nightlyTemperatureCelsius",
+            "baselineTemperatureCelsius",
+        }
+        key = (TEMP, None) if overlay else (kind, field)
+        panels.setdefault((key, unit), []).append(trace)
+    titles = ["睡眠時皮膚温" if len(ts) > 1 else ts[0].name for ts in panels.values()]
     fig = make_subplots(
-        rows=len(groups),
+        rows=len(panels),
         shared_xaxes=True,
         subplot_titles=titles,
-        vertical_spacing=0.45 / len(groups),
+        vertical_spacing=0.45 / len(panels),
     )
-    for i, ((kind, field, unit), rows) in enumerate(groups, 1):
-        unit = unit if pd.notna(unit) else "単位不明"
-        fig.add_trace(_points(rows, field, unit), i, 1)
+    for i, ((_, unit), traces) in enumerate(panels.items(), 1):
+        for trace in traces:
+            trace.showlegend = len(traces) > 1
+            fig.add_trace(trace, i, 1)
         fig.update_yaxes(title_text=unit, row=i, col=1)
-    fig.update_xaxes(title_text="現地日付", row=len(groups), col=1)
-    return fig.update_layout(
-        title="日次指標", height=300 * len(groups), showlegend=False
-    )
+    fig.update_xaxes(title_text="現地日付", row=len(panels), col=1)
+    return fig.update_layout(title="日次指標", height=300 * len(panels))
 
 
 def plot_hypnogram(df):
-    fig = _figure(f"睡眠段階（{df.night.iloc[0].date()} 起床）", "睡眠段階")
+    fig = _figure("睡眠段階（現地の起床日で選択）", "睡眠段階")
+    nights = list(df.groupby("night"))
+    buttons = []
+    for i, (night, rows) in enumerate(nights):
+        label = str(night.date())
+        fig.add_trace(_night_trace(rows).update(name=label, visible=i == 0))
+        buttons.append(
+            dict(
+                label=label,
+                method="update",
+                args=[
+                    {"visible": [j == i for j in range(len(nights))]},
+                    {"xaxis.autorange": True},
+                ],
+            )
+        )
+    fig.update_layout(
+        showlegend=False,
+        margin=dict(t=110),
+        updatemenus=[
+            dict(buttons=buttons, x=1, xanchor="right", y=1.02, yanchor="bottom")
+        ],
+    )
     fig.update_yaxes(
         categoryorder="array", categoryarray=["DEEP", "LIGHT", "REM", "AWAKE"]
     )
+    return fig
+
+
+def _night_trace(df):
     x, y, text = [], [], []
     last = None
     for r in df.itertuples():
@@ -180,7 +222,7 @@ def plot_hypnogram(df):
         y.extend([r.stage] * 2)
         text.extend([f"{r.local_time} ～ {r.local_end}"] * 2)
         last = (r.point_key, r.end_utc, r.local_end)
-    return fig.add_scatter(
+    return go.Scatter(
         x=x,
         y=y,
         text=text,
@@ -204,26 +246,27 @@ def plot_sleep_totals(df):
 
 
 def plot_steps(df, freq=None):
+    name, unit = LABELS["steps", "count"]
     if freq:
         label = {"h": "時間別", "D": "日別"}[freq]
         totals = df.groupby(df.local_time.dt.floor(freq)).value.sum()
         x, y = totals.index, totals
         text = x.astype(str)
-        title = f"歩数・{label}（表示時に区間開始の現地時刻で集計）"
+        title = f"{name}・{label}（表示時に区間開始の現地時刻で集計）"
         width = {"h": 3600000, "D": 86400000}[freq]
     else:
         duration = df.end_utc - df.start_utc
         x, y = df.local_time + duration / 2, df.value
         text = df.local_time.astype(str) + " ～ " + df.local_end.astype(str)
-        title = "区間ごとの歩数"
+        title = f"区間ごとの{name}"
         width = duration.dt.total_seconds() * 1000
-    return _figure(title, "歩数 (歩)").add_bar(
+    return _figure(title, f"{name}（{unit}）").add_bar(
         x=x,
         y=y,
         width=width,
         textposition="none",
         customdata=text,
-        hovertemplate="%{customdata}<br>%{y} 歩<extra></extra>",
+        hovertemplate="%{customdata}<br>%{y} " + unit + "<extra></extra>",
     )
 
 
@@ -255,8 +298,14 @@ def figures(db, start=None, end=None, types=None, gap_minutes=15):
             "睡眠段階別合計",
             plot_sleep_totals(stages) if len(stages) else None,
         )
-        for night, rows in stages.groupby("night"):
-            yield f"sleep-{night.date()}", f"睡眠 {night.date()}", plot_hypnogram(rows)
+        if len(stages):
+            yield "hypnogram", "睡眠段階", plot_hypnogram(stages)
+    if RESP in selected:
+        rows = load_samples(db, RESP, start, end).dropna(subset=["local_time"])
+        fig = _figure("睡眠中の呼吸数", "呼吸数（回/分）")
+        for _, _, _, trace in _series(rows):
+            fig.add_trace(trace)
+        yield RESP, "睡眠中の呼吸数", fig if fig.data else None
     if "steps" in selected:
         steps = load_intervals(db, "steps", start, end).dropna(
             subset=["local_time", "local_end"]
@@ -278,7 +327,7 @@ def render(db_path, output_dir, cdn=False, **options):
     dest = Path(output_dir) / datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
     dest.mkdir(parents=True)
     index = dest / "index.html"
-    js = "cdn" if cdn else True
+    js = "cdn" if cdn else "directory"
     header = '<!doctype html><meta charset="utf-8"><title>健康データ</title>'
     with (
         closing(
@@ -295,7 +344,7 @@ def render(db_path, output_dir, cdn=False, **options):
                 out.write(f"<p>{escape(title)}：データなし</p>")
                 continue
             file = dest / (name + ".html")
-            fig.write_html(file, include_plotlyjs="cdn" if cdn else True)
+            fig.write_html(file, include_plotlyjs="cdn" if cdn else "directory")
             out.write(f'<a href="{file.name}">{escape(title)}</a>')
             out.write(
                 fig.to_html(
