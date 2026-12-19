@@ -18,6 +18,10 @@ DEFAULT_TYPES = [
     "active-energy-burned",
 ]
 CHUNK_DAYS = {"heart-rate": 1}
+# The API returns only 50 points per page when pageSize is omitted (observed
+# 2026-12-19). Request the documented maximum: 10,000, or 25 for sleep/exercise.
+PAGE_SIZE = {"sleep": 25, "exercise": 25}
+DEFAULT_PAGE_SIZE = 10000
 
 
 class _FilterError(ValueError):
@@ -102,9 +106,10 @@ def fetch_range(client: HealthClient, paths: Paths, data_type: str,
         if info is None:
             raise _FilterError("未知の種別 ID")
         manifest["filter"] = build_time_filter(info, start, end, tz)
+        page_size = PAGE_SIZE.get(data_type, DEFAULT_PAGE_SIZE)
         days = CHUNK_DAYS.get(data_type)
         if not days:
-            yield from client.list_data_points_pages(data_type, manifest["filter"])
+            yield from client.list_data_points_pages(data_type, manifest["filter"], page_size)
             return
         if days < 1:
             raise _FilterError("分割日数は1以上にしてください")
@@ -113,7 +118,7 @@ def fetch_range(client: HealthClient, paths: Paths, data_type: str,
         while cursor < stop:
             limit = min(cursor + timedelta(days=days), stop)
             condition = build_time_filter(info, cursor, limit, tz)
-            yield from client.list_data_points_pages(data_type, condition)
+            yield from client.list_data_points_pages(data_type, condition, page_size)
             cursor = limit
 
     return _archive(paths.raw_dir / data_type, manifest, pages(), "dataPoints")

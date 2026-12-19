@@ -100,12 +100,25 @@ def _measurements(obj, fields):
             yield field, number, unit
 
 
+def _point_name(point):
+    """The API name, if it identifies the point.
+
+    Some types (observed 2026-12-19: respiratory-rate-sleep-summary) return a
+    name with an empty final ID segment (".../dataPoints/"), shared by every
+    point; such names cannot be used as keys.
+    """
+    name = _string(point.get("name"))
+    if not name or name.endswith("/"):
+        return None
+    return name
+
+
 def _convert(kind, point, fetch_id):
     table, prop, fields = TYPES[kind]
     obj = point[prop]
     if not isinstance(obj, dict):
         raise ValueError
-    key = _string(point.get("name"))
+    key = _point_name(point)
     if not key:
         canonical = json.dumps(point, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
         key = hashlib.sha256(canonical.encode()).hexdigest()
@@ -165,7 +178,7 @@ def _import_fetch(db, kind, directory, manifest):
                 continue
             # A named point may have lost fields or stages since a previous fetch.
             key = rows[0][1]
-            if point.get("name") and table != "sessions":
+            if _point_name(point) and table != "sessions":
                 db.execute(f"DELETE FROM {table} WHERE data_type=? AND point_key=?", (kind, key))
             placeholders = ",".join("?" for _ in rows[0])
             db.executemany(f"INSERT OR REPLACE INTO {table} VALUES ({placeholders})", rows)

@@ -3,3 +3,4 @@ date	document	sha256	scan_candidates	summary
 2026-12-19	docs/api-notes.md	8ce763a6737f0a33ac4ea0e986cdf2a78cb659591d4fcd50fc5921ea6143e4bb	247	defined 'Discovery 文書' and 'CLI' at first use (1 edit); remaining candidates are API data-type IDs and standard terms
 2026-12-19	README.md	fe10c3a6812ea483bb83318a43f22eb4acef534cb6ddbd88895f4b6c807acb5a	38	defined 種別 (data type) at first use (1 edit); other terms standard or expanded at first use; commands/paths are usage instructions
 2026-12-19	README.md	284f63d30e6c5ef957bbb8d582d6df151f03146ae7e5da0437f28ff1ea17d9a4	40	orchestrator edit: scope selection via Google Health API list, web-server client option; defined リダイレクト URI at first use
+2026-12-19	docs/api-notes.md	1cd65c529c3bdd6da75452ca28ed23ac12c0302bfa2c6d5284a0155963a44919	252	orchestrator added real-data findings section (page size, HR interval, empty name IDs, pairedDevices 403); terms consistent with earlier sections

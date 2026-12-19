@@ -115,3 +115,13 @@ def test_commands(paths, monkeypatch, capsys):
     assert "complete=14 failed=1" in output
     assert "取り込み済み取得数 14" in output
     assert "heart-rate 2 2025-12-31T23:59:59.123Z 2026-01-01T00:00:00Z" in output
+
+
+def test_name_with_empty_id_is_not_used_as_key():
+    # Real API responses for respiratory-rate-sleep-summary carry
+    # "users/<id>/dataTypes/<type>/dataPoints/" (empty ID) on every point.
+    from pha.ingest import _point_name
+
+    assert _point_name({"name": "users/1/dataTypes/x/dataPoints/"}) is None
+    assert _point_name({"name": "users/1/dataTypes/x/dataPoints/abc"}) == "users/1/dataTypes/x/dataPoints/abc"
+    assert _point_name({}) is None
