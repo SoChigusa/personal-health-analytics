@@ -1,0 +1,21 @@
+# Health data and credentials: never commit
+data/
+*.sqlite
+*.sqlite3
+*.db
+client_secret*.json
+token*.json
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+build/
+dist/
+
+# Generated plots
+output/

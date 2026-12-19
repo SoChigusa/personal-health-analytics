@@ -1,0 +1,10 @@
+{
+  "documents": [
+    "README.md",
+    "docs/**/*.md"
+  ],
+  "log": ".claude/doc-review/review_log.tsv",
+  "companions": {},
+  "checks": [],
+  "watch": []
+}
