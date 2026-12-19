@@ -8,8 +8,18 @@ def _stub(args: argparse.Namespace) -> int:
     return 2
 
 
+def _token_provider_factory(paths):
+    from .auth import get_access_token
+
+    return lambda: get_access_token(paths)
+
+
 def register_commands(subparsers) -> None:
-    for name in ("auth", "fetch", "ingest", "plot", "status"):
+    from . import auth, fetch
+
+    auth.register(subparsers)
+    fetch.register(subparsers, _token_provider_factory)
+    for name in ("ingest", "plot", "status"):
         parser = subparsers.add_parser(name)
         parser.set_defaults(handler=_stub)
 

@@ -1,0 +1,193 @@
+"""Google desktop OAuth with a manually pasted redirect."""
+import base64
+import hashlib
+import json
+import secrets
+import sys
+from collections.abc import Iterable
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from urllib.parse import parse_qs, urlencode, urlsplit
+
+import requests
+
+from .config import Paths, get_paths
+
+DEFAULT_SCOPES = tuple(
+    f"https://www.googleapis.com/auth/googlehealth.{name}.readonly"
+    for name in ("activity_and_fitness", "health_metrics_and_measurements", "sleep", "profile")
+)
+_RELOGIN = "pha auth login で再ログインしてください。"
+
+
+class AuthError(Exception):
+    """Safe to display to the user."""
+
+
+def _read(path: Path, *required: str) -> dict:
+    try:
+        obj = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise AuthError(f"{path.name} を読み込めません。{_RELOGIN}") from None
+    if not isinstance(obj, dict) or not all(
+        isinstance(obj.get(k), str) and obj[k] for k in required
+    ):
+        raise AuthError(f"{path.name} の形式が不正です。{_RELOGIN}")
+    return obj
+
+
+def _save(path: Path, obj: dict) -> None:
+    # Create privately even when replacing a file with permissive permissions.
+    stream = NamedTemporaryFile("w", dir=path.parent, delete=False)
+    tmp = Path(stream.name)
+    try:
+        with stream:
+            json.dump(obj, stream)
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _client(paths: Paths) -> dict:
+    cfg = _read(paths.secrets_dir / "client_secret.json").get("installed")
+    keys = ("client_id", "client_secret", "auth_uri", "token_uri")
+    if not isinstance(cfg, dict) or not all(
+        isinstance(cfg.get(k), str) and cfg[k] for k in keys
+    ):
+        raise AuthError("デスクトップ アプリ用の client_secret.json が必要です。")
+    if cfg["token_uri"] != "https://oauth2.googleapis.com/token":
+        raise AuthError("Google の token_uri を確認してください。")
+    return cfg
+
+
+def start_login(paths: Paths, scopes: Iterable[str] = DEFAULT_SCOPES) -> str:
+    cfg = _client(paths)
+    redirects = cfg.get("redirect_uris") or ["http://127.0.0.1"]
+    if not isinstance(redirects, list) or not isinstance(redirects[0], str) or not redirects[0]:
+        raise AuthError("redirect_uris を確認してください。")
+    verifier = secrets.token_urlsafe(32)
+    digest = hashlib.sha256(verifier.encode()).digest()
+    params = dict(
+        redirect_uri=redirects[0], state=secrets.token_urlsafe(32), scope=" ".join(scopes)
+    )
+    _save(paths.secrets_dir / "pending_auth.json", dict(params, code_verifier=verifier))
+    params.update(
+        client_id=cfg["client_id"], response_type="code", access_type="offline",
+        prompt="consent", code_challenge_method="S256",
+        code_challenge=base64.urlsafe_b64encode(digest).decode().rstrip("="),
+    )
+    return cfg["auth_uri"] + "?" + urlencode(params)
+
+
+def _code(value: str, state: str) -> str:
+    value = value.strip()
+    if "://" in value:
+        try:
+            query = parse_qs(urlsplit(value).query, keep_blank_values=True)
+        except ValueError:
+            raise AuthError("転送先 URL が不正です。") from None
+        if query.get("state") != [state]:
+            raise AuthError("state がないか一致しません。")
+        if "error" in query or len(query.get("code", [])) != 1:
+            raise AuthError("認可コードを取得できませんでした。")
+        value = query["code"][0].strip()
+    if not value:
+        raise AuthError("認可コードが必要です。")
+    return value
+
+
+def _exchange(paths, form, previous, session=None):
+    cfg = _client(paths)
+    form.update(client_id=cfg["client_id"], client_secret=cfg["client_secret"])
+    try:
+        response = (session or requests).post(
+            cfg["token_uri"], data=form, timeout=30, allow_redirects=False
+        )
+        body = response.json()
+    except (requests.RequestException, ValueError):
+        raise AuthError("トークンの取得に失敗しました。") from None
+    if not isinstance(body, dict):
+        raise AuthError("トークン応答が不正です。")
+    if body.get("error") == "invalid_grant":
+        raise AuthError("認可が無効です。" + _RELOGIN)
+    if response.status_code != 200 or "error" in body:
+        raise AuthError("トークンの取得に失敗しました。")
+    try:
+        expiry = datetime.now(UTC) + timedelta(seconds=int(body["expires_in"]))
+    except (KeyError, TypeError, ValueError, OverflowError):
+        raise AuthError("トークンの期限が不正です。") from None
+    token = dict(
+        access_token=body.get("access_token"),
+        refresh_token=body.get("refresh_token") or previous.get("refresh_token"),
+        expiry=expiry.isoformat(), scope=body.get("scope", previous.get("scope", "不明")),
+        token_type=body.get("token_type", previous.get("token_type", "Bearer")),
+    )
+    if not token["refresh_token"]:
+        raise AuthError("更新用トークンがありません。" + _RELOGIN)
+    if not all(isinstance(v, str) and v for v in token.values()):
+        raise AuthError("トークン応答が不正です。")
+    _save(paths.secrets_dir / "token.json", token)
+    return token
+
+
+def complete_login(paths: Paths, code_or_url: str) -> dict:
+    path = paths.secrets_dir / "pending_auth.json"
+    pending = _read(path, "state", "code_verifier", "redirect_uri", "scope")
+    form = dict(
+        grant_type="authorization_code", code=_code(code_or_url, pending["state"]),
+        code_verifier=pending["code_verifier"], redirect_uri=pending["redirect_uri"],
+    )
+    token = _exchange(paths, form, pending)
+    path.unlink(missing_ok=True)
+    return token
+
+
+def get_access_token(paths: Paths, session: requests.Session | None = None) -> str:
+    token = _read(paths.secrets_dir / "token.json", "access_token", "refresh_token", "expiry")
+    try:
+        expiry = datetime.fromisoformat(token["expiry"])
+        refresh = expiry <= datetime.now(UTC) + timedelta(seconds=60)
+    except (ValueError, TypeError):
+        raise AuthError("トークンの期限が不正です。" + _RELOGIN) from None
+    if refresh:
+        form = dict(grant_type="refresh_token", refresh_token=token["refresh_token"])
+        token = _exchange(paths, form, token, session)
+    return token["access_token"]
+
+
+def _run(args) -> int:
+    paths = get_paths()
+    path = paths.secrets_dir / "token.json"
+    try:
+        if args.action == "login":
+            print(start_login(paths))
+            if args.no_wait:
+                return 0
+            complete_login(paths, input("転送先 URL または認可コードを貼り付けてください > "))
+        elif args.action == "complete":
+            complete_login(paths, args.code_or_url)
+        elif args.action == "logout":
+            path.unlink(missing_ok=True)
+        elif path.exists():
+            token = _read(path, "expiry", "scope")
+            print(f"トークンあり\n期限 {token['expiry']}\nスコープ {token['scope']}")
+        else:
+            print("トークンなし")
+    except AuthError as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    except (EOFError, OSError):
+        print("認証情報の入出力に失敗しました。", file=sys.stderr)
+        return 1
+    return 0
+
+
+def register(subparsers) -> None:
+    parser = subparsers.add_parser("auth")
+    parser.set_defaults(handler=_run)
+    commands = parser.add_subparsers(dest="action", required=True)
+    commands.add_parser("login").add_argument("--no-wait", action="store_true")
+    commands.add_parser("complete").add_argument("code_or_url")
+    commands.add_parser("status")
+    commands.add_parser("logout")

@@ -4,7 +4,7 @@ from pha import __version__
 from pha.cli import main
 
 
-@pytest.mark.parametrize("command", ["auth", "fetch", "ingest", "plot", "status"])
+@pytest.mark.parametrize("command", ["ingest", "plot", "status"])
 def test_stub(command, capsys):
     assert main([command]) == 2
     assert "未実装" in capsys.readouterr().out

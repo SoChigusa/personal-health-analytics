@@ -1,0 +1,86 @@
+import argparse
+import json
+from datetime import datetime, timedelta
+from unittest.mock import Mock
+from zoneinfo import ZoneInfo
+
+import pytest
+import requests
+
+from pha.api import ApiError, HealthClient
+from pha.config import Paths
+from pha.fetch import build_time_filter, fetch_range, register
+
+ZONE = ZoneInfo("America/New_York")
+START = datetime(2026, 3, 8, tzinfo=ZONE)
+END = START + timedelta(days=1)
+
+
+def test_filters():
+    def condition(kind, field):
+        return build_time_filter(dict(kind=kind, filter_time_field=field), START, END, ZONE)
+
+    assert condition("sample", "x.physical_time") == (
+        'x.physical_time >= "2026-03-08T05:00:00Z" AND x.physical_time < "2026-03-09T04:00:00Z"')
+    for kind, field in [("daily", "x.date"), ("session", "sleep.interval.civil_end_time")]:
+        assert condition(kind, field) == f'{field} >= "2026-03-08" AND {field} < "2026-03-09"'
+    with pytest.raises(ValueError, match="一覧取得非対応"):
+        condition("daily", None)
+
+
+def reply(body, status=200):
+    return Mock(status_code=status, json=Mock(return_value=body))
+
+
+@pytest.mark.parametrize("failed", [False, True])
+def test_archive(tmp_path, failed):
+    paths = Paths(tmp_path, tmp_path)
+    session = Mock(spec=requests.Session)
+    body = {"dataPoints": [{"name": "合成", "extra": None}], "nextPageToken": "abc"}
+    session.get.side_effect = [reply(body), reply({"error": {"message": "scope secret"}}, 403)
+                               if failed else reply({})]
+    client = HealthClient(lambda: "secret", session)
+    if failed:
+        with pytest.raises(ApiError):
+            fetch_range(client, paths, "heart-rate", START, END, ZONE)
+        dest, = (paths.raw_dir / "heart-rate").iterdir()
+    else:
+        dest = fetch_range(client, paths, "heart-rate", START, END, ZONE)
+        assert json.loads((dest / "page-0002.json").read_text()) == {}
+    assert json.loads((dest / "page-0001.json").read_text()) == body
+    raw = (dest / "manifest.json").read_text()
+    assert "secret" not in raw
+    record = json.loads(raw)
+    assert record["status"] == ("failed" if failed else "complete")
+    assert bool(record["error"]) == failed
+    assert len(record["pages"]) == (1 if failed else 2)
+    assert record["pages"][0]["n_points"] == 1
+    assert "filter=" in record["pages"][0]["request_url"]
+
+
+def test_commands(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("PHA_DATA_DIR", str(tmp_path))
+    get = Mock(side_effect=[reply({}, 403), reply({}), reply({"nextPageToken": "abc"}),
+                            reply({"pairedDevices": [{"name": "synthetic"}]})])
+    monkeypatch.setattr(requests.Session, "get", get)
+    parser = argparse.ArgumentParser()
+    register(parser.add_subparsers(), lambda paths: lambda: "secret")
+    args = parser.parse_args("fetch --types steps,sleep --tz Asia/Tokyo".split())
+    assert args.handler(args) == 1
+    assert "sleep 成功 0件" in capsys.readouterr().out
+    args = parser.parse_args(["devices"])
+    assert args.handler(args) == 0
+    assert "synthetic" in capsys.readouterr().out
+    assert len(list((tmp_path / "raw/_meta").glob("*/page-*.json"))) == 2
+
+
+def test_chunk_boundaries(tmp_path):
+    session = Mock(spec=requests.Session)
+    session.get.return_value = reply({})
+    dest = fetch_range(HealthClient(lambda: "secret", session), Paths(tmp_path, tmp_path),
+                       "heart-rate", START, END + timedelta(days=1), ZONE)
+    first, second = [c.kwargs["params"]["filter"] for c in session.get.call_args_list]
+    assert first.endswith('< "2026-03-09T05:00:00Z"')
+    assert '>= "2026-03-09T05:00:00Z"' in second
+    assert second.endswith('< "2026-03-10T04:00:00Z"')
+    assert len(list(dest.glob("page-*.json"))) == 2
