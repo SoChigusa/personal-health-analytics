@@ -4,10 +4,12 @@ from pha import __version__
 from pha.cli import main
 
 
-@pytest.mark.parametrize("command", ["ingest", "plot", "status"])
-def test_stub(command, capsys):
-    assert main([command]) == 2
-    assert "未実装" in capsys.readouterr().out
+def test_all_commands_registered(capsys):
+    with pytest.raises(SystemExit):
+        main(["--help"])
+    out = capsys.readouterr().out
+    for command in ("auth", "fetch", "devices", "ingest", "status", "plot", "demo"):
+        assert command in out
 
 
 def test_version(capsys):

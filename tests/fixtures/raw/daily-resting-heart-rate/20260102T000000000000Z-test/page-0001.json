@@ -1,0 +1,14 @@
+{
+  "dataPoints": [
+    {
+      "dailyRestingHeartRate": {
+        "date": {
+          "year": 2026,
+          "month": 1,
+          "day": 1
+        },
+        "beatsPerMinute": "65"
+      }
+    }
+  ]
+}

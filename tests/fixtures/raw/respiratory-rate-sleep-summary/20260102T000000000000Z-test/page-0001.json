@@ -1,0 +1,24 @@
+{
+  "dataPoints": [
+    {
+      "respiratoryRateSleepSummary": {
+        "sampleTime": {
+          "physicalTime": "2026-01-01T09:00:00+09:00",
+          "utcOffset": "32400s"
+        },
+        "fullSleepStats": {
+          "breathsPerMinute": 14
+        },
+        "deepSleepStats": {
+          "breathsPerMinute": 15
+        },
+        "lightSleepStats": {
+          "breathsPerMinute": 16
+        },
+        "remSleepStats": {
+          "breathsPerMinute": 17
+        }
+      }
+    }
+  ]
+}

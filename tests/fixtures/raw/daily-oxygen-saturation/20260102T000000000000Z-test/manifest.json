@@ -1,0 +1,21 @@
+{
+  "data_type": "daily-oxygen-saturation",
+  "fetch_id": "20260102T000000000000Z-test",
+  "status": "complete",
+  "started_at_utc": "2026-01-02T00:00:00+00:00",
+  "finished_at_utc": "2026-01-02T00:00:02+00:00",
+  "pages": [
+    {
+      "file": "page-0001.json",
+      "request_url": "https://health.googleapis.com/v4/users/me/dataTypes/daily-oxygen-saturation/dataPoints?pageSize=1&filter=daily_oxygen_saturation.date%20%3E%3D%20%222025-12-31%22%20AND%20daily_oxygen_saturation.date%20%3C%20%222026-01-02%22",
+      "fetched_at_utc": "2026-01-02T00:00:01Z",
+      "status_code": 200,
+      "n_points": 1
+    }
+  ],
+  "error": null,
+  "start": "2025-12-31T00:00:00+00:00",
+  "end": "2026-01-02T00:00:00+00:00",
+  "tz": "UTC",
+  "filter": "daily_oxygen_saturation.date >= \"2025-12-31\" AND daily_oxygen_saturation.date < \"2026-01-02\""
+}
