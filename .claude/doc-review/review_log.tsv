@@ -1,2 +1,3 @@
 date	document	sha256	scan_candidates	summary
 2026-12-19	docs/project-brief.md	64347a0911c2e8f2c79509d1aa3bcb2cf07b24f43e994db885a91689d5b1d67a	105	no change needed: user-authored project brief, copied verbatim
+2026-12-19	docs/api-notes.md	8ce763a6737f0a33ac4ea0e986cdf2a78cb659591d4fcd50fc5921ea6143e4bb	247	defined 'Discovery 文書' and 'CLI' at first use (1 edit); remaining candidates are API data-type IDs and standard terms
