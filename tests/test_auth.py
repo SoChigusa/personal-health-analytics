@@ -135,3 +135,19 @@ def test_commands(paths, post, monkeypatch, capsys):
     monkeypatch.setattr("builtins.input", lambda prompt: "pasted")
     run("login")
     assert post.call_args.kwargs["data"]["code"] == "pasted"
+
+
+def test_web_client_redirect_to_google(paths, post):
+    # Google's setup guide creates a "Web server" client with redirect https://www.google.com.
+    client = dict(client_id="id", client_secret="private-client",
+                  auth_uri="https://accounts.google.com/o/oauth2/auth",
+                  token_uri="https://oauth2.googleapis.com/token",
+                  redirect_uris=["https://www.google.com"])
+    (paths.secrets_dir / "client_secret.json").write_text(json.dumps({"web": client}))
+    url = auth.start_login(paths)
+    query = parse_qs(urlsplit(url).query)
+    assert query["redirect_uri"] == ["https://www.google.com"]
+    state = query["state"][0]
+    auth.complete_login(paths, f"https://www.google.com/?state={state}&code=abc&scope=x")
+    assert post.call_args.kwargs["data"]["redirect_uri"] == "https://www.google.com"
+    assert post.call_args.kwargs["data"]["code"] == "abc"

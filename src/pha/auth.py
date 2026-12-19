@@ -50,12 +50,13 @@ def _save(path: Path, obj: dict) -> None:
 
 
 def _client(paths: Paths) -> dict:
-    cfg = _read(paths.secrets_dir / "client_secret.json").get("installed")
+    obj = _read(paths.secrets_dir / "client_secret.json")
+    cfg = obj.get("installed") or obj.get("web")  # desktop app or web server client
     keys = ("client_id", "client_secret", "auth_uri", "token_uri")
     if not isinstance(cfg, dict) or not all(
         isinstance(cfg.get(k), str) and cfg[k] for k in keys
     ):
-        raise AuthError("デスクトップ アプリ用の client_secret.json が必要です。")
+        raise AuthError("デスクトップ アプリまたはウェブ アプリケーション用の client_secret.json が必要です。")
     if cfg["token_uri"] != "https://oauth2.googleapis.com/token":
         raise AuthError("Google の token_uri を確認してください。")
     return cfg
