@@ -62,7 +62,11 @@ def _save(path, body):
 
 
 def _error(exc):
-    return str(exc) if isinstance(exc, (ApiError, AuthError, _FilterError)) else type(exc).__name__
+    if isinstance(exc, (ApiError, AuthError, _FilterError)):
+        return str(exc)
+    if isinstance(exc, OSError) and exc.filename:
+        return f"{type(exc).__name__}: {exc.filename}"
+    return type(exc).__name__
 
 
 def _archive(directory, manifest, pages, key):

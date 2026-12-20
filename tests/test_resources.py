@@ -1,3 +1,4 @@
+import pytest
 import json
 import sys
 from datetime import UTC, datetime
@@ -25,3 +26,16 @@ def test_zone(monkeypatch):
     assert resources.local_zone() is UTC
     detector.get_localzone.side_effect = OSError()
     assert resources.local_zone() == datetime.now().astimezone().tzinfo
+
+
+def test_bundled_data_types_not_ignored_by_git():
+    # Regression: a "data/" rule in .gitignore once excluded src/pha/data/ from the repository.
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    if not shutil.which("git") or not (root / ".git").exists():
+        pytest.skip("git checkout required")
+    result = subprocess.run(["git", "check-ignore", "-q", "src/pha/data/data-types.json"], cwd=root)
+    assert result.returncode == 1  # 1 = not ignored

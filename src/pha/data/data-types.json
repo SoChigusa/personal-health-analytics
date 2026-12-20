@@ -1,0 +1,354 @@
+[
+  {
+    "id": "active-energy-burned",
+    "scope": "https://www.googleapis.com/auth/googlehealth.activity_and_fitness.readonly",
+    "value_field": "activeEnergyBurned",
+    "kind": "interval",
+    "filter_time_field": "active_energy_burned.interval.civil_start_time",
+    "source": "DataPoint.activeEnergyBurned, google-health-cli/pkg/types/registry.go"
+  },
+  {
+    "id": "active-minutes",
+    "scope": "https://www.googleapis.com/auth/googlehealth.activity_and_fitness.readonly",
+    "value_field": "activeMinutes",
+    "kind": "interval",
+    "filter_time_field": null,
+    "source": "DataPoint.activeMinutes, google-health-cli/pkg/types/registry.go"
+  },
+  {
+    "id": "active-zone-minutes",
+    "scope": "https://www.googleapis.com/auth/googlehealth.activity_and_fitness.readonly",
+    "value_field": "activeZoneMinutes",
+    "kind": "interval",
+    "filter_time_field": "active_zone_minutes.interval.civil_start_time",
+    "source": "DataPoint.activeZoneMinutes, google-health-cli/pkg/types/registry.go"
+  },
+  {
+    "id": "activity-level",
+    "scope": "https://www.googleapis.com/auth/googlehealth.activity_and_fitness.readonly",
+    "value_field": "activityLevel",
+    "kind": null,
+    "filter_time_field": null,
+    "source": "DataPoint.activityLevel, google-health-cli/pkg/types/registry.go"
+  },
+  {
+    "id": "altitude",
+    "scope": "https://www.googleapis.com/auth/googlehealth.activity_and_fitness.readonly",
+    "value_field": "altitude",
+    "kind": "interval",
+    "filter_time_field": "altitude.interval.civil_start_time",
+    "source": "DataPoint.altitude, google-health-cli/pkg/types/registry.go"
+  },
+  {
+    "id": "basal-energy-burned",
+    "scope": "https://www.googleapis.com/auth/googlehealth.activity_and_fitness.readonly",
+    "value_field": "basalEnergyBurned",
+    "kind": "interval",
+    "filter_time_field": "basal_energy_burned.interval.civil_start_time",
+    "source": "DataPoint.basalEnergyBurned, google-health-cli/pkg/types/registry.go"
+  },
+  {
+    "id": "blood-glucose",
+    "scope": "https://www.googleapis.com/auth/googlehealth.health_metrics_and_measurements.readonly",
+    "value_field": "bloodGlucose",
+    "kind": "sample",
+    "filter_time_field": "blood_glucose.sample_time.physical_time",
+    "source": "DataPoint.bloodGlucose, google-health-cli/pkg/types/registry.go"
+  },
+  {
+    "id": "body-fat",
+    "scope": "https://www.googleapis.com/auth/googlehealth.health_metrics_and_measurements.readonly",
+    "value_field": "bodyFat",
+    "kind": "sample",
+    "filter_time_field": "body_fat.sample_time.physical_time",
+    "source": "DataPoint.bodyFat, google-health-cli/pkg/types/registry.go"
+  },
+  {
+    "id": "calories-in-heart-rate-zone",
+    "scope": "https://www.googleapis.com/auth/googlehealth.activity_and_fitness.readonly",
+    "value_field": null,
+    "kind": null,
+    "filter_time_field": null,
+    "source": "RollupDataPoint.caloriesInHeartRateZone, google-health-cli/pkg/types/registry.go"
+  },
+  {
+    "id": "core-body-temperature",
+    "scope": "https://www.googleapis.com/auth/googlehealth.health_metrics_and_measurements.readonly",
+    "value_field": "coreBodyTemperature",
+    "kind": "sample",
+    "filter_time_field": "core_body_temperature.sample_time.physical_time",
+    "source": "DataPoint.coreBodyTemperature, google-health-cli/pkg/types/registry.go"
+  },
+  {
+    "id": "daily-heart-rate-variability",
+    "scope": "https://www.googleapis.com/auth/googlehealth.health_metrics_and_measurements.readonly",
+    "value_field": "dailyHeartRateVariability",
+    "kind": "daily",
+    "filter_time_field": "daily_heart_rate_variability.date",
+    "source": "DataPoint.dailyHeartRateVariability, google-health-cli/pkg/types/registry.go"
+  },
+  {
+    "id": "daily-heart-rate-zones",
+    "scope": "https://www.googleapis.com/auth/googlehealth.health_metrics_and_measurements.readonly",
+    "value_field": "dailyHeartRateZones",
+    "kind": "daily",
+    "filter_time_field": null,
+    "source": "DataPoint.dailyHeartRateZones, google-health-cli/pkg/types/registry.go"
+  },
+  {
+    "id": "daily-oxygen-saturation",
+    "scope": "https://www.googleapis.com/auth/googlehealth.health_metrics_and_measurements.readonly",
+    "value_field": "dailyOxygenSaturation",
+    "kind": "daily",
+    "filter_time_field": "daily_oxygen_saturation.date",
+    "source": "DataPoint.dailyOxygenSaturation, google-health-cli/pkg/types/registry.go"
+  },
+  {
+    "id": "daily-respiratory-rate",
+    "scope": "https://www.googleapis.com/auth/googlehealth.health_metrics_and_measurements.readonly",
+    "value_field": "dailyRespiratoryRate",
+    "kind": "daily",
+    "filter_time_field": "daily_respiratory_rate.date",
+    "source": "DataPoint.dailyRespiratoryRate, google-health-cli/pkg/types/registry.go"
+  },
+  {
+    "id": "daily-resting-heart-rate",
+    "scope": "https://www.googleapis.com/auth/googlehealth.health_metrics_and_measurements.readonly",
+    "value_field": "dailyRestingHeartRate",
+    "kind": "daily",
+    "filter_time_field": "daily_resting_heart_rate.date",
+    "source": "DataPoint.dailyRestingHeartRate, google-health-cli/pkg/types/registry.go"
+  },
+  {
+    "id": "daily-sleep-temperature-derivations",
+    "scope": "https://www.googleapis.com/auth/googlehealth.health_metrics_and_measurements.readonly",
+    "value_field": "dailySleepTemperatureDerivations",
+    "kind": "daily",
+    "filter_time_field": "daily_sleep_temperature_derivations.date",
+    "source": "DataPoint.dailySleepTemperatureDerivations, google-health-cli/pkg/types/registry.go"
+  },
+  {
+    "id": "daily-vo2-max",
+    "scope": "https://www.googleapis.com/auth/googlehealth.activity_and_fitness.readonly",
+    "value_field": "dailyVo2Max",
+    "kind": "daily",
+    "filter_time_field": "daily_vo2_max.date",
+    "source": "DataPoint.dailyVo2Max, google-health-cli/pkg/types/registry.go"
+  },
+  {
+    "id": "distance",
+    "scope": "https://www.googleapis.com/auth/googlehealth.activity_and_fitness.readonly",
+    "value_field": "distance",
+    "kind": "interval",
+    "filter_time_field": "distance.interval.civil_start_time",
+    "source": "DataPoint.distance, google-health-cli/pkg/types/registry.go"
+  },
+  {
+    "id": "electrocardiogram",
+    "scope": "https://www.googleapis.com/auth/googlehealth.ecg.readonly",
+    "value_field": "electrocardiogram",
+    "kind": "session",
+    "filter_time_field": "electrocardiogram.interval.start_time",
+    "source": "DataPoint.electrocardiogram, google-health-cli/pkg/types/registry.go"
+  },
+  {
+    "id": "exercise",
+    "scope": "https://www.googleapis.com/auth/googlehealth.activity_and_fitness.readonly",
+    "value_field": "exercise",
+    "kind": "session",
+    "filter_time_field": "exercise.interval.civil_start_time",
+    "source": "DataPoint.exercise, google-health-cli/pkg/types/registry.go"
+  },
+  {
+    "id": "floors",
+    "scope": "https://www.googleapis.com/auth/googlehealth.activity_and_fitness.readonly",
+    "value_field": "floors",
+    "kind": "interval",
+    "filter_time_field": null,
+    "source": "DataPoint.floors, google-health-cli/pkg/types/registry.go"
+  },
+  {
+    "id": "food",
+    "scope": null,
+    "value_field": "food",
+    "kind": null,
+    "filter_time_field": null,
+    "source": "DataPoint.food, google-health-cli/pkg/types/registry.go"
+  },
+  {
+    "id": "food-measurement-unit",
+    "scope": null,
+    "value_field": "foodMeasurementUnit",
+    "kind": null,
+    "filter_time_field": null,
+    "source": "DataPoint.foodMeasurementUnit, google-health-cli/pkg/types/registry.go"
+  },
+  {
+    "id": "heart-rate",
+    "scope": "https://www.googleapis.com/auth/googlehealth.activity_and_fitness.readonly",
+    "value_field": "heartRate",
+    "kind": "sample",
+    "filter_time_field": "heart_rate.sample_time.physical_time",
+    "source": "DataPoint.heartRate, google-health-cli/pkg/types/registry.go"
+  },
+  {
+    "id": "heart-rate-variability",
+    "scope": "https://www.googleapis.com/auth/googlehealth.activity_and_fitness.readonly",
+    "value_field": "heartRateVariability",
+    "kind": "sample",
+    "filter_time_field": "heart_rate_variability.sample_time.physical_time",
+    "source": "DataPoint.heartRateVariability, google-health-cli/pkg/types/registry.go"
+  },
+  {
+    "id": "height",
+    "scope": "https://www.googleapis.com/auth/googlehealth.health_metrics_and_measurements.readonly",
+    "value_field": "height",
+    "kind": "sample",
+    "filter_time_field": "height.sample_time.physical_time",
+    "source": "DataPoint.height, google-health-cli/pkg/types/registry.go"
+  },
+  {
+    "id": "hydration-log",
+    "scope": null,
+    "value_field": "hydrationLog",
+    "kind": "session",
+    "filter_time_field": "hydration_log.interval.civil_start_time",
+    "source": "DataPoint.hydrationLog, google-health-cli/pkg/types/registry.go"
+  },
+  {
+    "id": "irregular-rhythm-notification",
+    "scope": "https://www.googleapis.com/auth/googlehealth.irn.readonly",
+    "value_field": "irregularRhythmNotification",
+    "kind": "session",
+    "filter_time_field": "irregular_rhythm_notification.interval.civil_start_time",
+    "source": "DataPoint.irregularRhythmNotification, google-health-cli/pkg/types/registry.go"
+  },
+  {
+    "id": "menstrual-period",
+    "scope": null,
+    "value_field": "menstrualPeriod",
+    "kind": "interval",
+    "filter_time_field": null,
+    "source": "DataPoint.menstrualPeriod"
+  },
+  {
+    "id": "moods",
+    "scope": null,
+    "value_field": "moods",
+    "kind": "sample",
+    "filter_time_field": null,
+    "source": "DataPoint.moods"
+  },
+  {
+    "id": "nutrition-log",
+    "scope": null,
+    "value_field": "nutritionLog",
+    "kind": "session",
+    "filter_time_field": "nutrition_log.interval.civil_start_time",
+    "source": "DataPoint.nutritionLog, google-health-cli/pkg/types/registry.go"
+  },
+  {
+    "id": "ovulation-test",
+    "scope": null,
+    "value_field": "ovulationTest",
+    "kind": "sample",
+    "filter_time_field": null,
+    "source": "DataPoint.ovulationTest"
+  },
+  {
+    "id": "oxygen-saturation",
+    "scope": "https://www.googleapis.com/auth/googlehealth.health_metrics_and_measurements.readonly",
+    "value_field": "oxygenSaturation",
+    "kind": "sample",
+    "filter_time_field": "oxygen_saturation.sample_time.physical_time",
+    "source": "DataPoint.oxygenSaturation, google-health-cli/pkg/types/registry.go"
+  },
+  {
+    "id": "respiratory-rate-sleep-summary",
+    "scope": "https://www.googleapis.com/auth/googlehealth.health_metrics_and_measurements.readonly",
+    "value_field": "respiratoryRateSleepSummary",
+    "kind": "sample",
+    "filter_time_field": "respiratory_rate_sleep_summary.sample_time.physical_time",
+    "source": "DataPoint.respiratoryRateSleepSummary, google-health-cli/pkg/types/registry.go"
+  },
+  {
+    "id": "run-vo2-max",
+    "scope": "https://www.googleapis.com/auth/googlehealth.activity_and_fitness.readonly",
+    "value_field": "runVo2Max",
+    "kind": "sample",
+    "filter_time_field": "run_vo2_max.sample_time.physical_time",
+    "source": "DataPoint.runVo2Max, google-health-cli/pkg/types/registry.go"
+  },
+  {
+    "id": "sedentary-period",
+    "scope": "https://www.googleapis.com/auth/googlehealth.activity_and_fitness.readonly",
+    "value_field": "sedentaryPeriod",
+    "kind": "interval",
+    "filter_time_field": "sedentary_period.interval.civil_start_time",
+    "source": "DataPoint.sedentaryPeriod, google-health-cli/pkg/types/registry.go"
+  },
+  {
+    "id": "sleep",
+    "scope": "https://www.googleapis.com/auth/googlehealth.sleep.readonly",
+    "value_field": "sleep",
+    "kind": "session",
+    "filter_time_field": "sleep.interval.civil_end_time",
+    "source": "DataPoint.sleep, google-health-cli/pkg/types/registry.go"
+  },
+  {
+    "id": "steps",
+    "scope": "https://www.googleapis.com/auth/googlehealth.activity_and_fitness.readonly",
+    "value_field": "steps",
+    "kind": "interval",
+    "filter_time_field": "steps.interval.civil_start_time",
+    "source": "DataPoint.steps, google-health-cli/pkg/types/registry.go"
+  },
+  {
+    "id": "swim-lengths-data",
+    "scope": "https://www.googleapis.com/auth/googlehealth.activity_and_fitness.readonly",
+    "value_field": "swimLengthsData",
+    "kind": "interval",
+    "filter_time_field": "swim_lengths_data.interval.civil_start_time",
+    "source": "DataPoint.swimLengthsData, google-health-cli/pkg/types/registry.go"
+  },
+  {
+    "id": "symptoms",
+    "scope": null,
+    "value_field": "symptoms",
+    "kind": "sample",
+    "filter_time_field": null,
+    "source": "DataPoint.symptoms"
+  },
+  {
+    "id": "time-in-heart-rate-zone",
+    "scope": "https://www.googleapis.com/auth/googlehealth.activity_and_fitness.readonly",
+    "value_field": "timeInHeartRateZone",
+    "kind": "interval",
+    "filter_time_field": null,
+    "source": "DataPoint.timeInHeartRateZone, google-health-cli/pkg/types/registry.go"
+  },
+  {
+    "id": "total-calories",
+    "scope": "https://www.googleapis.com/auth/googlehealth.activity_and_fitness.readonly",
+    "value_field": null,
+    "kind": null,
+    "filter_time_field": null,
+    "source": "DailyRollupDataPoint.totalCalories, google-health-cli/pkg/types/registry.go"
+  },
+  {
+    "id": "vo2-max",
+    "scope": "https://www.googleapis.com/auth/googlehealth.activity_and_fitness.readonly",
+    "value_field": "vo2Max",
+    "kind": "sample",
+    "filter_time_field": "vo2_max.sample_time.physical_time",
+    "source": "DataPoint.vo2Max, google-health-cli/pkg/types/registry.go"
+  },
+  {
+    "id": "weight",
+    "scope": "https://www.googleapis.com/auth/googlehealth.health_metrics_and_measurements.readonly",
+    "value_field": "weight",
+    "kind": "sample",
+    "filter_time_field": "weight.sample_time.physical_time",
+    "source": "DataPoint.weight, google-health-cli/pkg/types/registry.go"
+  }
+]
