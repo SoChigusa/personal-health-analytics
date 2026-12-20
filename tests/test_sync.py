@@ -77,9 +77,9 @@ def test_overlap_replay_and_migration(setup_sync, capsys):
             db.execute("UPDATE meta SET value='1'")
             db.execute("UPDATE samples SET point_key='old'")
         assert run("ingest") == 0
-        assert "キーの定義が変わったため再構築します" in capsys.readouterr().out
+        assert "スキーマが変わったため再構築します" in capsys.readouterr().out
         assert snapshot() == expected
-        assert db.execute("SELECT value FROM meta").fetchone() == ("2",)
+        assert db.execute("SELECT value FROM meta").fetchone() == ("3",)
 
 
 def test_failure_and_status(setup_sync, capsys):
@@ -195,4 +195,7 @@ def test_rollup(setup_sync, monkeypatch, capsys):
     assert run(*args) == 0
     assert "警告" in capsys.readouterr().out
     with closing(ingest.connect(paths)) as conn:
+        conn.execute("UPDATE meta SET value='2'")
+        conn.execute("DELETE FROM api_daily_rollups")
+        ingest.ingest_all(paths, conn)
         assert conn.execute("SELECT date,value FROM api_daily_rollups").fetchall() == [("2026-12-20", 0)]

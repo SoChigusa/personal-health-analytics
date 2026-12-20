@@ -113,6 +113,9 @@ def _point_name(point):
     return name
 
 
+SLEEP_TABLES = ("sleep_metadata", "sleep_stages", "sleep_short_awakenings")
+
+
 def _convert(kind, point, fetch_id):
     table, prop, fields = TYPES[kind]
     obj = point[prop]
@@ -120,7 +123,7 @@ def _convert(kind, point, fetch_id):
         raise ValueError
     key = _point_name(point)
     source = _json(point.get("dataSource"))
-    stages = []
+    children = {}
     if table == "samples":
         sample = obj["sampleTime"]
         times = _utc(sample["physicalTime"]), _string(sample.get("utcOffset"))
@@ -136,17 +139,26 @@ def _convert(kind, point, fetch_id):
         key = hashlib.sha256(canonical.encode()).hexdigest()
 
     if kind == "sleep":
-        main = obj.get("metadata", {}).get("mainSleep")
-        if main is not None and not isinstance(main, bool):
+        meta = obj.get("metadata", {})
+        main = meta.get("mainSleep")
+        if any(meta.get(k) is not None and not isinstance(meta[k], bool)
+               for k in ("mainSleep", "nap", "processed", "manuallyEdited")):
             raise ValueError
         label = None if main is None else ("main" if main else "nap")
         summary = obj.get("summary")
         if not isinstance(obj.get("stages", []), list):
             raise ValueError
+        children["sleep_metadata"] = [(
+            key, _string(obj.get("type")), main, meta.get("nap"), meta.get("processed"),
+            _string(meta.get("stagesStatus")), meta.get("manuallyEdited"),
+            _string(obj.get("createTime")), _string(obj.get("updateTime")))]
+        children["sleep_short_awakenings"] = [
+            (key, i, *_interval(item)) for i, item in enumerate(obj.get("shortAwakenings", []))]
+        children["sleep_stages"] = []
         for seq, stage in enumerate(obj.get("stages", [])):
             if not _string(stage["type"]):
                 raise ValueError
-            stages.append((key, seq, stage["type"], *_interval(stage)))
+            children["sleep_stages"].append((key, seq, stage["type"], *_interval(stage)))
     elif kind == "exercise":
         label = _string(obj.get("exerciseType"))
         summary = {k: v for k, v in obj.items() if k != "interval"}
@@ -155,8 +167,8 @@ def _convert(kind, point, fetch_id):
                 for field, value, unit in _measurements(obj, fields)]
         if not rows:
             raise ValueError
-        return rows, stages
-    return [(kind, key, *times, label, _json(summary), source, fetch_id)], stages
+        return rows, children
+    return [(kind, key, *times, label, _json(summary), source, fetch_id)], children
 
 
 def _manifests(paths):
@@ -194,7 +206,8 @@ def _prune(db, kind, table, manifest, fetch_id):
     where = f"data_type=? AND {column}>=? AND {column}<? AND fetch_id<>?"
     params = (kind, start, end, fetch_id)
     if kind == "sleep":
-        db.execute(f"""DELETE FROM sleep_stages WHERE point_key IN
+        for child in SLEEP_TABLES:
+            db.execute(f"""DELETE FROM {child} WHERE point_key IN
                        (SELECT point_key FROM sessions WHERE {where})""", params)
     return db.execute(f"DELETE FROM {table} WHERE {where}", params).rowcount
 
@@ -215,7 +228,7 @@ def _import_fetch(db, kind, directory, manifest):
         body = json.loads((directory / page["file"]).read_text("utf-8"))
         for point in body.get("dataPoints", []):
             try:
-                rows, stages = _convert(kind, point, fetch_id)
+                rows, children = _convert(kind, point, fetch_id)
             except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
                 skipped += 1
                 continue
@@ -225,9 +238,11 @@ def _import_fetch(db, kind, directory, manifest):
                 db.execute(f"DELETE FROM {table} WHERE data_type=? AND point_key=?", (kind, key))
             placeholders = ",".join("?" for _ in rows[0])
             db.executemany(f"INSERT OR REPLACE INTO {table} VALUES ({placeholders})", rows)
-            if kind == "sleep":
-                db.execute("DELETE FROM sleep_stages WHERE point_key=?", (key,))
-                db.executemany("INSERT OR REPLACE INTO sleep_stages VALUES (?,?,?,?,?,?,?)", stages)
+            for child, records in children.items():
+                db.execute(f"DELETE FROM {child} WHERE point_key=?", (key,))
+                if records:
+                    marks = ",".join("?" for _ in records[0])
+                    db.executemany(f"INSERT INTO {child} VALUES ({marks})", records)
             count += 1
     deleted = 0
     if manifest.get("sync"):
@@ -239,18 +254,45 @@ def _import_fetch(db, kind, directory, manifest):
     return count, skipped, deleted
 
 
+ROLLUPS = {"steps": "countSum", "distance": "millimetersSum",
+           "active-energy-burned": "kcalSum"}
+
+
+def ingest_rollup(db, dest, manifest):
+    name = manifest["data_type"]
+    field = ROLLUPS[name]
+    prop = TYPES[name][1]
+    db.execute("DELETE FROM api_daily_rollups WHERE data_type=? AND date>=? AND date<?",
+               (name, manifest["start"], manifest["end"]))
+    for page in manifest["pages"]:
+        body = json.loads((dest / page["file"]).read_text("utf-8"))
+        for point in body.get("rollupDataPoints", []):
+            value = point.get(prop, {}).get(field)
+            if value is None:
+                continue
+            day = date(**point["civilStartTime"]["date"])
+            db.execute("INSERT OR REPLACE INTO api_daily_rollups VALUES (?,?,?,?,?,?)",
+                       (name, day.isoformat(), field, float(value), dest.name, page["fetched_at_utc"]))
+
+
 def ingest_all(paths: Paths, conn=None, *, force=False) -> dict:
     """Return accepted DataPoint counts by type and a total under 'skipped'."""
     if conn is None:
         with closing(connect(paths)) as db:
             return ingest_all(paths, db, force=force)
     version = conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0]
-    if version == "1":
-        print("キーの定義が変わったため再構築します")
+    if int(version) < SCHEMA_VERSION:
+        print("スキーマが変わったため再構築します")
         with conn:
-            for table in ("samples", "intervals", "daily", "sessions", "sleep_stages",
+            for table in ("samples", "intervals", "daily", "sessions", *SLEEP_TABLES,
+                          "api_daily_rollups",
                           "ingested_fetches", "sync_state", "meta"):
                 conn.execute(f"DELETE FROM {table}")
+            archives = [(path.parent, json.loads(path.read_text("utf-8")))
+                        for path in paths.raw_dir.glob("_rollup/*/*/manifest.json")]
+            for dest, manifest in sorted(archives, key=lambda x: (x[1]["started_at_utc"], x[0])):
+                if manifest["status"] == "complete":
+                    ingest_rollup(conn, dest, manifest)
             conn.execute("INSERT INTO meta VALUES ('schema_version', ?)", (SCHEMA_VERSION,))
     elif version != str(SCHEMA_VERSION):
         raise ValueError("未対応のスキーマです")

@@ -42,14 +42,12 @@ def _record(db, name, now, fetch_id, end=None, error=None):
               fetch_id, "success" if end else "failed", error))
 
 
-ROLLUPS = {"steps": "countSum", "distance": "millimetersSum",
-           "active-energy-burned": "kcalSum"}
+ROLLUPS = ingest.ROLLUPS
 
 
 def _rollup(client, paths, db, name, start, end):
     manifest = dict(data_type=name, start=start.isoformat(), end=end.isoformat(),
                     method="POST", request_bodies=[])
-    results = []
 
     def pages():
         cursor = start
@@ -57,25 +55,13 @@ def _rollup(client, paths, db, name, start, end):
             stop = min(cursor + timedelta(days=90), end)
             for page in client.daily_roll_up(name, cursor, stop):
                 manifest["request_bodies"].append(page.params)
-                results.append(page)
                 yield page
             cursor = stop
 
     dest = fetch._archive(paths.raw_dir / "_rollup" / name, manifest, pages(),
                           "rollupDataPoints")
-    field = ROLLUPS[name]
-    prop = ingest.TYPES[name][1]
     with db:
-        db.execute("DELETE FROM api_daily_rollups WHERE data_type=? AND date>=? AND date<?",
-                   (name, manifest["start"], manifest["end"]))
-        for page in results:
-            for point in page.body.get("rollupDataPoints", []):
-                value = point.get(prop, {}).get(field)
-                if value is None:
-                    continue
-                day = date(**point["civilStartTime"]["date"])
-                db.execute("INSERT OR REPLACE INTO api_daily_rollups VALUES (?,?,?,?,?,?)",
-                           (name, day.isoformat(), field, float(value), dest.name, page.fetched_at_utc))
+        ingest.ingest_rollup(db, dest, manifest)
 
 
 def register(subparsers, token_provider_factory):
@@ -101,7 +87,7 @@ def register(subparsers, token_provider_factory):
         if args.dry_run:
             return synchronize(args, paths, now, zone, history)
         with closing(ingest.connect(paths)) as db:
-            if db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone() == ("1",):
+            if db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0] != str(ingest.SCHEMA_VERSION):
                 ingest.ingest_all(paths, db)
             client = fetch.HealthClient(token_provider_factory(paths))
             return synchronize(args, paths, now, zone, history, db, client)

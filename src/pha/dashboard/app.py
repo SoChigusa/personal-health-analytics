@@ -9,7 +9,9 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from pha import plot
+from pha import plot, sleep_score
+from pha.sleep import sleep_regularity_index
+from pha.dashboard import sleep_view as sv
 from pha.config import get_paths
 from pha.labels import HR, LABELS, NAMES, WEAR_NOTE
 from pha.resources import local_zone
@@ -194,10 +196,103 @@ def overview(key, start, end):
     ]
 
 
-def sleep(sessions, stages):
-    if sessions.empty:
+@st.cache_data(max_entries=6)
+def sleep_data(key, start, end):
+    with connect(key) as db:
+        return sv.load(db, start, end), sleep_regularity_index(db, end)
+
+
+def show_chart(fig, message):
+    if fig is None:
+        st.info(message)
+    else:
+        chart(fig)
+
+
+def sleep_summary(history, start, sri):
+    nights = history.loc[str(start) :]
+    day = nights.index[-1]
+    df = history.asfreq("D")
+    fields = {"score": "総合スコア", **{k + "_score": v for k, v in sv.PARTS.items()}}
+    st.subheader(f"睡眠スコア　{day:%Y-%m-%d}")
+    st.caption("各100点満点。矢印は前夜との差です。")
+    for col, (key, label) in zip(st.columns(5), fields.items()):
+        value = df.at[day, key]
+        previous = df[key].get(day - timedelta(days=1), float("nan"))
+        col.metric(label, sv.number(value), sv.number(value - previous, True) or None)
+    df = df.loc[str(start) :]
+    show_chart(sv.score_chart(df), "総合スコアを計算できる夜がありません。")
+    st.subheader("睡眠指標の推移")
+    st.caption(
+        "個人基準は前日までの14日間の中央値です。5夜以上の記録がある指標は、点にカーソルを合わせると差を確認できます。"
+    )
+    for keys, unit, title in [
+        (["tst_min"], "分", "睡眠時間"),
+        (["efficiency_pct"], "%", "睡眠効率"),
+        (["waso_min"], "分", sv.METRICS["waso_min"]),
+        (["deep_pct", "rem_pct"], "%", "深い睡眠・レム睡眠の割合"),
+    ]:
+        labels = {k: sv.METRICS[k] for k in keys}
+        show_chart(
+            sv.trends(df, labels, unit, title, deltas=True),
+            f"{title}の記録がありません。",
+        )
+    show_chart(sv.clock_chart(nights), "就寝・起床時刻の記録がありません。")
+    st.subheader("睡眠の規則性")
+    show_chart(
+        sv.trends(df, sv.SD, "分", "時刻の標準偏差（直近7日・協定世界時）"),
+        "標準偏差の計算には7日間に4夜以上の記録が必要です。",
+    )
+    if pd.isna(sri):
+        st.info("直近7日の睡眠規則性指数（SRI）を計算するには記録が不足しています。")
+    else:
+        st.metric("睡眠規則性指数（SRI・表示終了日までの7日間）", sv.number(sri))
+    st.subheader("夜ごとの記録")
+    table(sv.nightly_table(nights))
+
+
+def scoring_method():
+    with st.expander("スコアの計算方法"):
+        st.write(
+            f"独自のスコアです。医療的な評価ではありません。（{sleep_score.SCORE_VERSION}）"
+        )
+        st.write(
+            "各要素の得点に重みを掛け、合計を採点できた要素の重みの合計で割ります。睡眠時間が欠けた夜は総合スコアを表示しません。"
+        )
+        table(
+            [
+                {"要素": sv.PARTS[k], "重み（%）": w}
+                for k, w in sleep_score.WEIGHTS.items()
+            ]
+        )
+        st.write(
+            "連続性は睡眠効率・入眠後の覚醒時間・長い覚醒の回数、睡眠構成は深い睡眠とレム睡眠の割合の得点を平均します。規則性には睡眠中点の標準偏差を使います。"
+        )
+        st.caption("区切りの間は直線で補間し、範囲外では最寄りの端の得点を使います。")
+        names = {
+            **sv.METRICS,
+            "midpoint_sd_min": "睡眠中点の標準偏差",
+            "long_awakenings": "長い覚醒",
+        }
+        rows = []
+        for k, curve in sleep_score.CURVES.items():
+            unit = "%" if k.endswith("_pct") else "分" if k.endswith("_min") else "回"
+            rows.append(
+                {
+                    "指標": names[k],
+                    "測定値 → 得点": "　".join(
+                        f"{x}{unit} → {y}点" for x, y in zip(*curve)
+                    ),
+                }
+            )
+        table(rows)
+
+
+def sleep(sessions, stages, history, sri, start):
+    if not history.empty and not history.loc[str(start) :].empty:
+        sleep_summary(history, start, sri)
+    elif sessions.empty:
         st.info("睡眠データなし")
-        return
     if len(stages):
         chart(plot.plot_sleep_totals(stages))
         night = st.selectbox(
@@ -206,23 +301,7 @@ def sleep(sessions, stages):
         fig = plot.plot_hypnogram(stages[stages.night.dt.date == night])
         fig.layout.updatemenus = []
         chart(fig)
-    wake = sessions.local_end.dt.normalize()
-    fig = go.Figure()
-    for label, times in [("開始", sessions.local_time), ("終了", sessions.local_end)]:
-        fig.add_scatter(
-            x=wake,
-            y=(times - wake).dt.total_seconds() / 3600,
-            name=label,
-            text=times.astype(str),
-            hovertemplate="%{text}",
-        )
-    chart(
-        fig.update_layout(
-            title="睡眠の開始・終了時刻",
-            xaxis_title="起床日",
-            yaxis_title="起床日の午前0時からの時間（現地）",
-        )
-    )
+    scoring_method()
 
 
 def activity(rows):
@@ -291,10 +370,12 @@ def main():
             st.dataframe(
                 display(gaps[["start_local", "end_local", "minutes"]]),
                 hide_index=True,
-                column_config={COLUMNS["minutes"]: st.column_config.NumberColumn(format="%.1f")},
+                column_config={
+                    COLUMNS["minutes"]: st.column_config.NumberColumn(format="%.1f")
+                },
             )
     with c:
-        sleep(sessions, stages)
+        sleep(sessions, stages, *sleep_data(key, start, end), start)
     with d:
         activity(rows)
     with e:

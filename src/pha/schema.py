@@ -13,7 +13,7 @@ Re-ingesting the same raw files must be idempotent (INSERT OR REPLACE on the
 primary keys below).
 """
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 DDL = """
 CREATE TABLE IF NOT EXISTS api_daily_rollups (
@@ -100,6 +100,18 @@ CREATE TABLE IF NOT EXISTS sessions (
     source_json  TEXT,
     fetch_id     TEXT NOT NULL,
     PRIMARY KEY (data_type, point_key)
+);
+
+CREATE TABLE IF NOT EXISTS sleep_metadata (
+    point_key TEXT PRIMARY KEY, sleep_type TEXT, main_sleep INTEGER,
+    nap INTEGER, processed INTEGER, stages_status TEXT, manually_edited INTEGER,
+    create_time TEXT, update_time TEXT
+);
+
+CREATE TABLE IF NOT EXISTS sleep_short_awakenings (
+    point_key TEXT NOT NULL, seq INTEGER NOT NULL,
+    start_utc TEXT NOT NULL, end_utc TEXT NOT NULL,
+    start_offset TEXT, end_offset TEXT, PRIMARY KEY(point_key, seq)
 );
 
 -- Sleep stage segments, one row per stage interval of a sleep session.

@@ -23,7 +23,7 @@ def test_dashboard(app, monkeypatch):
     assert not at.exception
     assert [t.label for t in at.tabs] == ["概要", "心拍数", "睡眠", "活動", "日次指標"]
     assert any(m.value == "データ品質は未対応" for m in at.info)
-    assert len(at.get("plotly_chart")) == 7
+    assert len(at.get("plotly_chart")) == 9
     at.checkbox[0].check().run()
     assert not at.exception
     at.date_input[0].set_value(
@@ -56,7 +56,7 @@ def test_quality(app, monkeypatch):
     at.run()
     assert not at.exception
     assert "差あり" in at.warning[0].value
-    assert len(at.get("plotly_chart")) == 9
+    assert len(at.get("plotly_chart")) == 11
 
 
 def test_cli(monkeypatch, capsys):
@@ -102,7 +102,7 @@ def test_all_charts(app):
             )
     at.run()
     assert not at.exception
-    assert len(at.get("plotly_chart")) == 11
+    assert len(at.get("plotly_chart")) == 13
 
 
 def test_unique_type_names():
@@ -134,3 +134,23 @@ def test_sync_display(app, monkeypatch):
     assert sync["最終同期（現地）"].tolist() == ["2026-01-06 01:23", "2026-01-06 01:22"]
     assert sync["状態"].tolist() == ["成功", "失敗"]
     assert sync["エラー"].tolist() == ["", "demo"]
+
+
+def test_single_night_with_history(app):
+    import sqlite3
+    from contextlib import closing
+    from datetime import date
+
+    at, path = app
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("""UPDATE sessions SET summary_json='{"minutesAsleep":420}'""")
+    day = date(2026, 1, 11)
+    at.run()
+    at.date_input[0].set_value((day, day)).run()
+    assert not at.exception
+    metrics = {m.label: m for m in at.metric}
+    assert metrics["総合スコア"].value
+    assert metrics["睡眠時間"].delta == "+0.0"
+    assert metrics["規則性"].value
+    assert metrics["睡眠構成"].value == ""
+    assert at.expander[-1].label == "スコアの計算方法"
