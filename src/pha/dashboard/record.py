@@ -8,7 +8,7 @@ import sqlite3
 import pandas as pd
 import streamlit as st
 
-from pha import auth, events
+from pha import auth, events, features, fmt, sleep, wear
 from pha.resources import local_zone
 from .access import access_key
 
@@ -56,7 +56,28 @@ def render(path):
         navigate(False)
 
 
+def automatic(db, day):
+    st.subheader("機器のデータから分かったこと（入力不要）")
+    modes = features.offsets(db)
+    steps = features._activity(db).steps.get(pd.Timestamp(day))
+    worn = wear.minutes(db).get(str(day))
+    items = features.exercises(db, day, day)
+    naps = list(sleep.daily_naps(db, day))
+    if pd.Timestamp(day) not in modes and not (items or naps or worn) and pd.isna(steps):
+        sync = db.execute("SELECT max(last_run_utc) FROM sync_state WHERE last_status='success'").fetchone()[0]
+        st.caption(f"まだ同期されていません（最終同期 {sync or '不明'}）")
+        return
+    for item in items:
+        st.text("運動　" + features.exercise_text(item))
+    for stamp, minutes in naps:
+        st.text(f"昼寝　{stamp}から {fmt.duration(minutes)}")
+    st.text(f"合計歩数 {fmt.amount(steps, '歩')}　推定装着時間 {fmt.duration(len(worn) if worn else None)}")
+    if change := features.transition(modes, day):
+        st.info(f"時差の変化を検出（{change.replace('→', ' → ')}）。移動にチェックしなくても分析で扱います。")
+
+
 def form(db, day):
+    automatic(db, day)
     rows = events.list_events(db, day, day)
     old = {}
     for kind, group in rows.groupby("kind"):
@@ -81,7 +102,7 @@ def form(db, day):
         return st.selectbox(label, list(options), index=None if value is None else list(options).index(value),
                             format_func=options.get, placeholder="未入力")
 
-    st.caption("保存すると、この日の種類ごとの記録を1件にまとめて置き換えます。「その他」は残ります。")
+    st.caption("保存すると、この日の種類ごとの記録を1件にまとめて置き換えます。「その他」と過去の運動・昼寝のメモは残ります。")
     st.caption("最後に飲んだ時刻や食事の時刻を入れると、睡眠との関係の分析に役立ちます。")
     with st.form(f"day-{day}"):
         mg = previous("caffeine")
@@ -99,8 +120,6 @@ def form(db, day):
         amounts["stress"] = choose("ストレス", {i:str(i) for i in range(1, 6)}, previous("stress"))
         for kind in ("illness", "travel"):
             flags[kind] = st.checkbox(events.KINDS[kind].name, kind in old)
-        for kind in ("exercise_note", "nap_note"):
-            amounts[kind] = st.number_input(events.KINDS[kind].name + "（分、任意）", 0.0, value=previous(kind))
         note = st.text_area("メモ（任意）", previous("note", "note") or "")
         st.caption("メモは大規模言語モデル（LLM）には送信されません。")
         if not st.form_submit_button("保存", type="primary"):

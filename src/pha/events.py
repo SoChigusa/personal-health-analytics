@@ -29,12 +29,14 @@ KINDS = {
     "late_meal": Kind("遅い食事", None, False),
     "exercise_note": Kind("運動のメモ", "分", True),
     "nap_note": Kind("昼寝のメモ", "分", True),
-    "travel": Kind("移動・時差", None, False),
+    "travel": Kind("移動（時差の変化を伴わない移動も含む）", None, False),
     "illness": Kind("体調不良", None, False),
     "stress": Kind("ストレス", "点", True),
     "note": Kind("メモ", None, False),
     "custom": Kind("その他", None, False),
 }
+AUTOMATIC = {"exercise_note", "nap_note"}
+AUTO_HELP = "exercise_note / nap_note は通常は不要（機器のデータから自動で取得）"
 FIELDS = ("kind", "date", "time", "utc_offset", "amount", "unit", "note", "created_utc")
 INSERT = f"INSERT INTO events ({','.join(FIELDS)}) VALUES (?,?,?,?,?,?,?,?)"
 
@@ -148,6 +150,7 @@ def import_events(conn, path):
 def _run(args):
     action = args.action
     if action == "kinds":
+        print(AUTO_HELP)
         for kind, spec in KINDS.items():
             print(kind, spec.name, "1〜5点" if kind == "stress" else spec.unit or "量なし",
                   "メモ必須" if kind == "custom" else "")
@@ -191,11 +194,11 @@ def _run(args):
 
 
 def register(subparsers):
-    parser = subparsers.add_parser("log", help="生活習慣の記録")
+    parser = subparsers.add_parser("log", help="生活習慣の記録", epilog=AUTO_HELP)
     parser.set_defaults(handler=_run)
     commands = parser.add_subparsers(dest="action", required=True)
     add = commands.add_parser("add")
-    add.add_argument("kind", choices=KINDS)
+    add.add_argument("kind", choices=KINDS, help=AUTO_HELP)
     add.add_argument("--date")
     add.add_argument("--time")
     add.add_argument("--amount", type=float)
@@ -204,7 +207,7 @@ def register(subparsers):
     listing.add_argument("--days", type=int)
     listing.add_argument("--start")
     listing.add_argument("--end")
-    listing.add_argument("--kind", choices=KINDS)
+    listing.add_argument("--kind", choices=KINDS, help=AUTO_HELP)
     commands.add_parser("remove").add_argument("id", type=int)
     for action in ("export", "import"):
         commands.add_parser(action).add_argument("path", type=Path)

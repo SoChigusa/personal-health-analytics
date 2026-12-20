@@ -82,6 +82,20 @@ def _number(obj, key, default=nan):
     return float(value) if value is not None else default
 
 
+def is_nap(main_sleep, bed):
+    return main_sleep != 1 and 10 <= bed.hour < 18
+
+
+def daily_naps(conn, day):
+    for stamp, offset, main, summary in conn.execute("""
+        SELECT start_utc,start_offset,main_sleep,summary_json FROM sessions
+        LEFT JOIN sleep_metadata USING(point_key) WHERE data_type='sleep' ORDER BY start_utc
+    """):
+        bed = _local(datetime.fromisoformat(stamp), offset)
+        if bed.date() == day and is_nap(main, bed):
+            yield bed.strftime("%H:%M"), _number(json.loads(summary or "{}"), "minutesAsleep")
+
+
 def nights(conn, start=None, end=None, *, by_day=None):
     """Return nightly sleep metrics.
 
@@ -109,7 +123,7 @@ def nights(conn, start=None, end=None, *, by_day=None):
         if (start and day < str(start)) or (end and day > str(end)):
             continue
         summary = json.loads(r.summary_json or "{}")
-        if r.main_sleep != 1 and 10 <= bed.hour < 18:
+        if is_nap(r.main_sleep, bed):
             naps[day].append(_number(summary, "minutesAsleep"))
         else:
             groups[day].append((r, bed, wake, summary))

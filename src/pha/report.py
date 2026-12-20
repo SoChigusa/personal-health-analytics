@@ -191,6 +191,7 @@ def daily_summary(conn, day=None) -> dict:
     )
     report["activity"] = dict(
         date=prev,
+        exercises=features.exercises(conn, prev.date(), prev.date()),
         metrics=am,
         last_exercise_end=_clock(LAST, am[LAST]["value"]),
         **{k: am[k]["value"] for k in ACTIVITY[:-1]},
@@ -209,6 +210,7 @@ def daily_summary(conn, day=None) -> dict:
     if pd.isna(row.score):
         missing.append("recovery_score")
     report["data_quality"].update(
+        transitions=_transitions(conn, prev, end),
         previous_wear_hours=frame.wear_hours.get(prev),
         sleep_record_hours=night.time_in_bed_min / 60,
         night_wear_hours=night.time_in_bed_min * night.wear_coverage_pct / 6000,
@@ -239,6 +241,12 @@ def _stat(frame, k):
     return values.std() if k == "bedtime_sd_min" else values.median()
 
 
+def _transitions(conn, start, end):
+    modes = features.offsets(conn)
+    return [f"{day.date()} 時差の変化：{change}" for day in pd.date_range(start, end)
+            if (change := features.transition(modes, day))]
+
+
 def weekly_summary(conn, end=None) -> dict:
     by_day = wear.minutes(conn)
     nights = sleep.nights(conn, by_day=by_day)
@@ -267,7 +275,13 @@ def weekly_summary(conn, end=None) -> dict:
     for name, func in (("best_day", scores.idxmax), ("worst_day", scores.idxmin)):
         report[name] = None if scores.empty else dict(date=func(), score=scores[func()])
     pairs = correlate.correlations(frame)
+    totals = {}
+    for item in features.exercises(conn, start.date(), end.date()):
+        group = totals.setdefault(item["name"], dict(name=item["name"], count=0, minutes=0))
+        group["count"] += 1
+        group["minutes"] += item["minutes"]
     report.update(
+        exercise_totals=list(totals.values()),
         start=start,
         end=end,
         metrics=metrics,
@@ -278,6 +292,7 @@ def weekly_summary(conn, end=None) -> dict:
         correlations=pairs[pairs.status == "candidate"].to_dict("records"),
     )
     report["data_quality"].update(
+        transitions=_transitions(conn, start, end),
         low_wear_days=(week.wear_hours < 20).sum(),
         missing_wear_days=week.wear_hours.isna().sum(),
         missing={
@@ -347,6 +362,10 @@ def _daily(lines, s):
                 ]
             )
     _table(lines, ["指標", "値", "基準", "差", "基準の日数", "普段からの離れ具合（z）"], rows)
+    if items := s["activity"].get("exercises"):
+        lines.extend(["", "### 前日の運動", ""])
+        lines.extend("- " + features.exercise_text(item) for item in items)
+        lines.append("")
     r = s["recovery"]
     lines.append(f"回復スコア {_fmt('recovery_score',r['score'])}")
     for section, names in COMPONENT_NAMES.items():
@@ -407,6 +426,10 @@ def _weekly(lines, s):
         ["指標", "今週", "日数", "前7日", "日数", "差", "前28日", "日数", "差"],
         rows,
     )
+    if totals := s.get("exercise_totals"):
+        lines.extend(["", "### 運動の種類別の回数と合計時間", ""])
+        lines.extend(f"- {t['name']} {t['count']}回 {fmt.duration(t['minutes'])}" for t in totals)
+        lines.append("")
     for key, title in (("best_day", "最高"), ("worst_day", "最低")):
         if item := s[key]:
             lines.append(
@@ -474,6 +497,7 @@ def render_markdown(summary, kind="daily") -> str:
     if pd.notna(sync):
         local = sync.tz_convert(resources.local_zone()).strftime("%Y-%m-%d %H:%M（現地）")
     lines.extend(["", "## データ品質", f"最終同期　{local}"])
+    lines.extend("- " + t for t in q.get("transitions", []))
     if weekly:
         lines.append(
             f"- 装着20時間未満 {q['low_wear_days']}日、装着時間不明 {q['missing_wear_days']}日"

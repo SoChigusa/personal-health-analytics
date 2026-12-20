@@ -9,7 +9,7 @@ import pandas as pd
 
 from .config import get_paths
 from .events import KINDS, daily_event_table
-from .features import FEATURE_LABELS, build_features
+from .features import FEATURE_LABELS, changes, offsets, build_features
 from .ingest import connect
 from .resources import local_zone
 
@@ -61,6 +61,8 @@ def parse_kinds(value):
 def excluded_dates(table, exclude_kinds):
     columns = [k + "_count" for k in parse_kinds(exclude_kinds)]
     hits = table[columns].gt(0).any(axis=1)
+    if "travel_count" in columns and "tz_change" in table:
+        hits |= table.tz_change.eq(True)
     dates = pd.to_datetime(table.index[hits])
     return dates.union(dates + pd.Timedelta(days=1))
 
@@ -73,6 +75,10 @@ def join_events(conn, features, start=None, end=None, exclude_kinds=None):
     events.index = pd.to_datetime(events.index)
     table = features.join(events)
     if exclude_kinds:
+        if "travel" in parse_kinds(exclude_kinds):
+            tz = changes(offsets(conn)) if start is not None else features.get("tz_change")
+            if tz is not None:
+                events = events.join(tz.rename("tz_change"), how="outer")
         table["event_excluded"] = table.index.isin(excluded_dates(events, exclude_kinds))
     return table
 

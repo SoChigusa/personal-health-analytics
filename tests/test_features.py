@@ -63,7 +63,8 @@ def test_exercise(db):
     assert pd.isna(df.iloc[1].azm)
     assert df.iloc[2].exercise_count == df.iloc[2].exercise_min == df.iloc[2].azm == 0
     assert pd.isna(df.iloc[2].last_exercise_end_clock_min)
-    assert df.iloc[3].isna().all()
+    assert df.drop(columns="tz_change").iloc[3].isna().all()
+    assert df.iloc[3].tz_change
 
 
 def test_offsets_and_missing(db):
@@ -84,4 +85,40 @@ def test_offsets_and_missing(db):
     assert pd.isna(df.iloc[2].steps)
     assert df.low_wear.all()
     db.execute("DELETE FROM samples")
-    assert build_features(db).isna().all().all()
+    assert build_features(db).drop(columns="tz_change").isna().all().all()
+
+
+def test_automatic_travel(db):
+    from pha import correlate, features
+
+    db.execute("UPDATE samples SET utc_offset='-18000s' WHERE point_key='01'")
+    db.execute("UPDATE samples SET utc_offset='-28800s' WHERE point_key!='01'")
+    frame = features.build_features(db, end="2026-01-04")
+    assert frame.tz_change.iloc[1:3].tolist() == [True, False]
+    assert frame.tz_change.iloc[[0, 3]].isna().all()
+    assert features.transition(features.offsets(db), "2026-01-02") == "UTC-5時間→UTC-8時間"
+    table = correlate.analysis_table(db, exclude_kinds="travel")
+    assert table.event_excluded.tolist() == [False, True, True]
+    assert correlate.analysis_table(db, start="2026-01-03", exclude_kinds="travel").event_excluded.all()
+
+
+def test_daily_nap_local_start(db):
+    from datetime import date
+    from pha import sleep
+
+    db.execute("""INSERT INTO sessions VALUES
+        ('sleep','nap','2026-01-01T03:30:00Z','2026-01-01T04:00:00Z',
+         '32400s','32400s',NULL,'{"minutesAsleep":24}',NULL,'test')""")
+    assert list(sleep.daily_naps(db, date(2026, 1, 1))) == [("12:30", 24)]
+
+
+def test_travel_day_flagged_when_old_offset_still_dominates():
+    import pandas as pd
+    from pha import features
+
+    day = pd.Timestamp
+    modes = pd.Series({day("2026-01-01"): (-18000,), day("2026-01-02"): (-18000, -28800),
+                       day("2026-01-03"): (-28800,)}, dtype=object)
+    assert features.changes(modes).tolist() == [None, True, False]
+    assert features.transition(modes, "2026-01-02") == "UTC-5時間→UTC-8時間"
+    assert features.transition(modes, "2026-01-03") is None

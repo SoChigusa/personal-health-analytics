@@ -172,6 +172,11 @@ def register(subparsers):
         first = args.start
         if args.days and not df.empty:
             first = df.index.max() - pd.Timedelta(days=args.days - 1)
+        changes = df.get("tz_change", pd.Series(dtype=bool))
+        if first is not None and not changes.empty:
+            changes = changes.loc[pd.Timestamp(first):]
+        for day in changes.index[changes.eq(True)]:
+            print(f"{day.date()}　注意　時差の変化")
         if args.exclude_kinds:
             count = df.event_excluded.loc[pd.Timestamp(first):].sum() if first else df.event_excluded.sum()
             print(f"イベントによる除外日数　{count} 日")

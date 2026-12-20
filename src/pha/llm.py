@@ -37,7 +37,7 @@ def _schema(kind):
         return dict.fromkeys(names.split())
 
     metrics = r.SLEEP + r.ACTIVITY + r.WEEK
-    quality = fields("last_sync_utc")
+    quality = dict(last_sync_utc=None, transitions=[None])
     common = dict(
         date=None, error=None, units=dict.fromkeys(metrics),
         clock_origin=dict.fromkeys((r.BED, r.WAKE, r.LAST)),
@@ -50,7 +50,7 @@ def _schema(kind):
         quality.update(low_wear_days=None, missing_wear_days=None,
                        missing=dict.fromkeys(r.WEEK))
         stats = fields("median n previous_7 delta_7 n_7 previous_28 delta_28 n_28")
-        return dict(common, start=None, end=None, metrics=dict.fromkeys(r.WEEK, stats),
+        return dict(common, exercise_totals=[fields("name count minutes")], start=None, end=None, metrics=dict.fromkeys(r.WEEK, stats),
                     best_day=fields("date score"), worst_day=fields("date score"),
                     events=dict.fromkeys(r.events.KINDS),
                     correlations=[fields("x y lag n excluded rho status description ci_low ci_high p q")])
@@ -69,6 +69,7 @@ def _schema(kind):
                       components=dict.fromkeys(r.recovery.WEIGHTS),
                       metrics=dict.fromkeys(r.baseline.METRICS, comparison)),
         activity=dict(dict.fromkeys(r.ACTIVITY[:-1]), date=None, last_exercise_end=None,
+                      exercises=[fields("name type_name start end minutes bpm azm kcal km")],
                       metrics=dict.fromkeys(r.ACTIVITY, comparison)),
         events=[fields("kind date time utc_offset amount unit")],
         highlights=[dict(comparison, metric=None, direction=None, text=None)],
@@ -139,6 +140,13 @@ def _daily(summary, result, quality):
     if flags := (summary.get("sleep") or {}).get("flags"):
         quality["睡眠の注意点"] = [report.FLAGS[f] for f in flags]
 
+    result["前日の運動"] = [
+        {"種類": item["type_name"], "開始時刻": item["start"],
+         "時間": fmt.duration(item["minutes"], missing=MISSING),
+         "平均心拍数": fmt.amount(item["bpm"], "拍/分") if item["bpm"] is not None else MISSING,
+         "アクティブゾーン時間": fmt.duration(item["azm"], missing=MISSING)}
+        for item in (summary.get("activity") or {}).get("exercises", [])
+    ] or MISSING
     records = []
     for event in summary.get("events") or []:
         spec = report.events.KINDS[event["kind"]]
@@ -197,6 +205,8 @@ def to_readable(summary, kind, *, zone=UTC):
     sync = pd.to_datetime(q.get("last_sync_utc"), utc=True, errors="coerce")
     quality = {"最終同期": sync.tz_convert(zone).strftime("%Y-%m-%d %H:%M（現地）")
                if pd.notna(sync) else MISSING}
+    if q.get("transitions"):
+        quality["時差の変化"] = q["transitions"]
     result = {"対象日": summary.get("date") or MISSING, "データ品質": quality}
     if summary.get("error"):
         result["注意"] = summary["error"]

@@ -386,9 +386,16 @@ def test_mobile_existing(app):
     with sqlite3.connect(path) as db:
         events.add_event(db, "caffeine", "2020-01-01", "10:00", 95)
         events.add_event(db, "custom", "2020-01-01", note="other")
+        for kind in ("exercise_note", "nap_note"):
+            events.add_event(db, kind, "2020-01-01", amount=23)
+        db.execute("""INSERT INTO sessions VALUES ('exercise','test-key','2020-01-01T01:00:00Z',
+            '2020-01-01T01:30:00Z','0s','0s','HIKING',NULL,NULL,'test')""")
     at.query_params.update(view="record", date="2020-01-01")
     at.run()
     assert at.selectbox[0].value == 95
+    assert at.subheader[0].value == "機器のデータから分かったこと（入力不要）"
+    assert any("ハイキング" in t.value for t in at.text)
+    assert len(at.number_input) == 1
     assert at.time_input[0].value.hour == 10
     at.text_area[0].set_value("test")
     at.checkbox[0].check()
@@ -396,5 +403,5 @@ def test_mobile_existing(app):
     assert not at.exception
     with sqlite3.connect(path) as db:
         saved = events.list_events(db, "2020-01-01", "2020-01-01")
-        assert sorted(saved.kind) == ["caffeine", "custom", "late_meal", "note"]
+        assert sorted(saved.kind) == ["caffeine", "custom", "exercise_note", "late_meal", "nap_note", "note"]
 

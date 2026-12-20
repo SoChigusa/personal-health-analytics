@@ -141,3 +141,34 @@ def test_report_units_and_notes(db):
         assert "心拍変動が普段より大きく低い" in output and "z -1.7" in output
         assert "最大 0.7℃" in output
         assert "87点" in output and "-3時間" in output
+
+
+def test_device_exercise(db):
+    from pha import llm
+
+    day = report.daily_summary(db)["activity"]["date"]
+    db.execute("SAVEPOINT exercise_test")
+    try:
+        for n, extra in enumerate(({}, {"displayName": "ハイキング"})):
+            info = dict(extra, activeDuration="1500s", metricsSummary=dict(
+                averageHeartRateBeatsPerMinute=111, activeZoneMinutes="23",
+                caloriesKcal=140, distanceMillimeters="2350000"))
+            db.execute("""INSERT INTO sessions VALUES
+                ('exercise',?,?,?,'32400s','32400s','HIKING',?,?,'test')""",
+                (f"private-key-{n}", day + f"T0{n}:00:00Z", day + f"T0{n}:30:00Z",
+                 json.dumps(info), '{"device":"private-device"}'))
+        daily = report.daily_summary(db)
+        md = report.render_markdown(daily)
+        assert "ハイキング　09:00〜09:30　25分" in md and "距離2.4km" in md
+        assert "ハイキング 2回 50分" in report.render_markdown(report.weekly_summary(db), "weekly")
+        payload = llm.build_messages(daily, "daily")[1]["content"]
+        assert "private" not in payload
+        assert json.loads(payload)["前日の運動"][0] == {
+            "種類": "ハイキング", "開始時刻": "09:00", "時間": "25分",
+            "平均心拍数": "111拍/分", "アクティブゾーン時間": "23分"}
+        daily["activity"]["exercises"][0]["point_key"] = "private"
+        with pytest.raises(ValueError):
+            llm.build_messages(daily, "daily")
+    finally:
+        db.execute("ROLLBACK TO exercise_test")
+        db.execute("RELEASE exercise_test")
