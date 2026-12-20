@@ -53,7 +53,7 @@ def cancel(conn, id):
     _change(conn, id, "cancelled", ("planned", "running"))
 
 
-def evaluate(conn, id):
+def evaluate(conn, id, *, history=None):
     row = conn.execute("""SELECT start_date,end_date,baseline_days,outcome,lag
                           FROM experiments WHERE id=?""", (id,)).fetchone()
     if not row:
@@ -61,7 +61,8 @@ def evaluate(conn, id):
     first, last, days, key, lag = row
     begin = date.fromisoformat(first) - timedelta(days=days)
     end = date.fromisoformat(last) + timedelta(days=lag)
-    history = features.build_features(conn)
+    if history is None:
+        history = features.build_features(conn)
     data_start = history.index.min()
     table = history.reindex(pd.date_range(begin, end, name="date"))
     # Encode period membership on exposure dates. compare_event checks quality

@@ -92,3 +92,21 @@ def test_report(tmp_path, monkeypatch):
     index, = tmp_path.glob("quality-*/index.html")
     assert index.read_text().count("plotly.min.js") == 1
     assert index.with_name("plotly.min.js").exists()
+
+
+def test_shared_minutes(db):
+    from datetime import datetime
+    from pha import sleep, wear
+
+    for i, stamp in enumerate(["23:59:00Z", "23:59:59.999999+00:00", "23:58:30.1Z"]):
+        db.execute("""INSERT INTO samples VALUES
+            ('heart-rate',?,'beatsPerMinute',?,'60s',60,'bpm',NULL,'x')""",
+                   (i, "2026-01-01T" + stamp))
+    days = wear.minutes(db)
+    daily = q.wear_by_day(db, by_day=days)
+    assert daily.date.tolist() == ["2026-01-01", "2026-01-02"]
+    assert daily.wear_minutes.tolist() == [1, 1]
+    assert daily.n_samples.tolist() == [1, 2]
+    start = datetime.fromisoformat("2026-01-01T23:59:00Z")
+    end = datetime.fromisoformat("2026-01-02T00:00:00Z")
+    assert sleep._wear(db, start, end) == {int(start.timestamp() // 60)}

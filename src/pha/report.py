@@ -22,6 +22,7 @@ from . import (
     sleep_score,
 )
 from .config import get_paths
+from . import wear
 from .ingest import connect
 
 DAY = pd.Timedelta(days=1)
@@ -134,7 +135,8 @@ def _parts(row, weights):
 
 
 def daily_summary(conn, day=None) -> dict:
-    nights = sleep.nights(conn)
+    by_day = wear.minutes(conn)
+    nights = sleep.nights(conn, by_day=by_day)
     end, report = _base(conn, nights, day)
     if end is None or str(end.date()) not in set(nights.sleep_date):
         return _clean(dict(report, error="対象の起床日に睡眠記録がありません。"))
@@ -146,7 +148,7 @@ def daily_summary(conn, day=None) -> dict:
         .set_index("date")
         .loc[end]
     )
-    frame = features.build_features(conn)
+    frame = features.build_features(conn, nights=nights, by_day=by_day)
     frame[WAKE] = nights.set_index(pd.to_datetime(nights.sleep_date))[WAKE]
     prev = end - DAY
     sm = _compare(frame, end, SLEEP, 14)
@@ -225,14 +227,15 @@ def _stat(frame, k):
 
 
 def weekly_summary(conn, end=None) -> dict:
-    nights = sleep.nights(conn)
+    by_day = wear.minutes(conn)
+    nights = sleep.nights(conn, by_day=by_day)
     end, report = _base(conn, nights, end)
     if end is None:
         return _clean(
             dict(report, error="睡眠記録がなく、集計の最終日を決められません。")
         )
     start = end - 6 * DAY
-    frame = correlate.analysis_table(conn)
+    frame = correlate.analysis_table(conn, history=features.build_features(conn, nights=nights, by_day=by_day))
     week = frame.reindex(pd.date_range(start, end))
     if not nights.sleep_date.between(str(start.date()), str(end.date())).any():
         return _clean(dict(report, error="対象の7日間に睡眠記録がありません。"))

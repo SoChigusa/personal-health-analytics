@@ -6,7 +6,7 @@ from math import nan
 
 import pandas as pd
 
-from . import baseline, quality, recovery, sleep
+from . import baseline, quality, recovery, sleep, wear as wearing
 
 _FEATURES = {
     "tst_min": ("睡眠時間", "分"),
@@ -92,11 +92,16 @@ def _exercise(conn):
     return totals
 
 
-def build_features(conn, start=None, end=None) -> pd.DataFrame:
+def build_features(conn, start=None, end=None, *, nights=None, by_day=None) -> pd.DataFrame:
     """Inclusive local dates. Compute rolling metrics before slicing history."""
-    nights = sleep.nights(conn)
+    if by_day is None:
+        by_day = wearing.minutes(conn)
+    if nights is None:
+        nights = sleep.nights(conn, by_day=by_day)
+    else:
+        nights = nights.copy()
     daily = baseline.load_daily(conn)
-    wear = quality.wear_by_day(conn).set_index("date")[["wear_hours"]].astype(float)
+    wear = quality.wear_by_day(conn, by_day=by_day, details=False).set_index("date")[["wear_hours"]].astype(float)
     wear.index = pd.to_datetime(wear.index)
     activity = _activity(conn)
     exercise = _exercise(conn)

@@ -79,14 +79,12 @@ def metadata(key):
 @st.cache_data(max_entries=4)
 def quality_data(key):
     with connect(key) as db:
-        return (
-            quality.summary(db),
-            quality.wear_by_day(db),
-            quality.presence_by_day(db),
-            quality.rollup_check(db),
-            quality.daily_metric_notes(db),
-            quality.gaps(db),
-        )
+        presence = quality.presence_by_day(db)
+        wear = quality.wear_by_day(db)
+        gaps = quality.gaps(db)
+        checks = quality.rollup_check(db)
+        summary = quality.summary(db, tables=(presence, wear, gaps, checks))
+        return summary, wear, presence, checks, quality.daily_metric_notes(db), gaps
 
 
 @st.cache_data(max_entries=6)
@@ -488,9 +486,15 @@ def records(key):
 
 
 @st.cache_data(max_entries=4)
+def measurement_history(key):
+    with connect(key) as db:
+        return features.build_features(db)
+
+
+@st.cache_data(max_entries=4)
 def analysis_data(key, excluded):
     with connect(key) as db:
-        return correlate.analysis_table(db, exclude_kinds=excluded)
+        return correlate.analysis_table(db, exclude_kinds=excluded, history=measurement_history(key[:-1]))
 
 
 @st.cache_data(max_entries=6)
@@ -583,10 +587,16 @@ def reports(key, latest):
     experiments(key)
 
 
+@st.cache_data(max_entries=6)
+def suggestion_context(key, day):
+    with connect(key) as db:
+        return suggest._Context(db, day)
+
+
 def suggestions(key, day):
     st.subheader("提案")
     if st.button("提案を更新"):
-        save_change(key[0], suggest.generate, day)
+        save_change(key[0], suggest.generate, day, suggestion_context(key, day) if day else None)
     with connect(key) as db:
         rows = suggest.list_suggestions(db)
     for status in ("new", "accepted", "done", "dismissed"):
@@ -616,10 +626,11 @@ def suggestions(key, day):
                         save_change(key[0], suggest.set_status, ident, target, note)
 
 
-def review(db, ident):
-    result = experiment.evaluate(db, ident)
-    figure = pv.trial_chart(features.build_features(db), result)
-    st.session_state.trial_review = (ident, result, figure)
+def review(db, ident, key):
+    history = measurement_history(key[:-1])
+    result = experiment.evaluate(db, ident, history=history)
+    figure = pv.trial_chart(history, result)
+    st.session_state.trial_review = (ident, result, figure, key)
 
 
 def experiments(key):
@@ -654,10 +665,10 @@ def experiments(key):
             actions.append(("振り返る", review))
             for col, (label, action) in zip(st.columns(len(actions)), actions):
                 if col.button(label, key=f"trial_{ident}_{label}"):
-                    save_change(key[0], action, ident)
+                    save_change(key[0], action, ident, *([key] if action is review else []))
             current = st.session_state.get("trial_review")
-            if current and current[0] == ident:
-                _, result, figure = current
+            if current and current[0] == ident and current[3] == key:
+                _, result, figure, _ = current
                 st.write(pv.statistics(result))
                 show_chart(figure, "比較できる記録がありません。")
                 st.write(result["interpretation"])
@@ -721,7 +732,14 @@ def main():
     if not path.is_file():
         st.warning("データベースがありません。先に `pha sync` を実行してください。")
         return
-    key = (path, path.stat().st_mtime_ns)
+    with connect((path,)) as db:
+        revision = db.execute("""
+            SELECT count(*), max(fetch_id), max(ingested_at_utc) FROM ingested_fetches
+        """).fetchone()
+        sync_revision = db.execute("SELECT * FROM sync_state ORDER BY data_type").fetchall()
+        records_now = db.execute("SELECT * FROM events ORDER BY id").fetchall()
+    key = (path, revision, sync_revision)
+    event_key = (*key, hashlib.sha256(repr(records_now).encode()).hexdigest())
     sync, latest = metadata(key)
     dates = st.sidebar.date_input(
         "表示期間（現地日付）", (latest - timedelta(days=6), latest)
@@ -775,12 +793,12 @@ def main():
         if quality is None:
             st.info("分析には装着時間の集計が必要です。")
         else:
-            analysis(key, start, end)
+            analysis(event_key, start, end)
     with report_tab:
         if quality is None:
             st.info("レポートには装着時間の集計が必要です。")
         else:
-            reports(key, latest)
+            reports(event_key, latest)
     with d:
         activity(rows)
     with e:

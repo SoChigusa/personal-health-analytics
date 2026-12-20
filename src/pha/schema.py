@@ -99,6 +99,8 @@ CREATE TABLE IF NOT EXISTS samples (
     PRIMARY KEY (data_type, point_key, field)
 );
 
+CREATE INDEX IF NOT EXISTS samples_type_time ON samples(data_type, time_utc, utc_offset);
+
 -- Values over an observation interval (kind = interval): steps, distance,
 -- active-energy-burned.
 CREATE TABLE IF NOT EXISTS intervals (

@@ -6,7 +6,7 @@ import pandas as pd
 import plotly.graph_objects as go
 from plotly.offline import get_plotlyjs
 
-from . import ingest
+from . import ingest, wear as wearing
 from .config import get_paths
 from .labels import HR, NAMES, TEMP, WEAR_NOTE
 from .sync import ROLLUPS
@@ -22,18 +22,27 @@ def _local(prefix):
     return f"datetime(substr({stamp},1,19), coalesce(cast({offset} as integer),0)||' seconds')"
 
 
-def wear_by_day(conn):
+def wear_by_day(conn, *, by_day=None, details=True):
     """心拍数のサンプルがある分を重複なく数え、装着時間とみなす。"""
-    return pd.read_sql_query(f"""
+    if by_day is None:
+        by_day = wearing.minutes(conn)
+    result = pd.DataFrame(
+        [(day, len(values), len(values) / 60) for day, values in sorted(by_day.items())],
+        columns=["date", "wear_minutes", "wear_hours"],
+    )
+    if not details or result.empty:
+        if details:
+            return result.reindex(columns=[*result.columns, "first_local", "last_local", "n_samples"])
+        return result
+    extra = pd.read_sql_query(f"""
         WITH points AS (
             SELECT {_local('time')} AS local, point_key, time_utc FROM samples
-            WHERE data_type='heart-rate'
+            WHERE likely(data_type='heart-rate')
         )
-        SELECT date(local) date, count(distinct substr(time_utc,1,16)) wear_minutes,
-               count(distinct substr(time_utc,1,16))/60.0 wear_hours,
-               min(local) first_local, max(local) last_local, count(distinct point_key) n_samples
+        SELECT date(local) date, min(local) first_local, max(local) last_local, count(distinct point_key) n_samples
         FROM points GROUP BY date(local) ORDER BY date
     """, conn)
+    return result.merge(extra, on="date")
 
 
 def gaps(conn, data_type="heart-rate", min_gap_minutes=15):
@@ -124,8 +133,8 @@ def _tables(conn):
     return presence_by_day(conn), wear_by_day(conn), gaps(conn), rollup_check(conn)
 
 
-def summary(conn):
-    return _summary(*_tables(conn))
+def summary(conn, *, tables=None):
+    return _summary(*(tables if tables is not None else _tables(conn)))
 
 
 def _summary(presence, wear, missing, checks):

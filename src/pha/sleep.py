@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from . import ingest
+from . import ingest, wear as wearing
 from .config import get_paths
 from .sleep_score import score_nights
 
@@ -67,16 +67,11 @@ def _minute(t):
     return int(t.timestamp() // 60)
 
 
-def _wear(conn, start, end):
-    return {
-        _minute(datetime.fromisoformat(t))
-        for (t,) in conn.execute(
-            """
-        SELECT DISTINCT substr(time_utc,1,16)||':00Z' FROM samples
-        WHERE data_type='heart-rate' AND time_utc>=? AND time_utc<?""",
-            (start.strftime("%Y-%m-%dT%H:%M"), end.strftime("%Y-%m-%dT%H:%M")),
-        )
-    }
+def _wear(conn, start, end, by_day=None):
+    if by_day is None:
+        by_day = wearing.minutes(conn, start, end)
+    first, stop = _minute(start), _minute(end)
+    return {m for values in by_day.values() for m in values if first <= m < stop}
 
 
 def _number(obj, key, default=nan):
@@ -84,7 +79,7 @@ def _number(obj, key, default=nan):
     return float(value) if value is not None else default
 
 
-def nights(conn, start=None, end=None):
+def nights(conn, start=None, end=None, *, by_day=None):
     """Return nightly sleep metrics.
 
     midpoint_utc is the circular mean on a 1440-minute UTC clock of all
@@ -122,6 +117,7 @@ def nights(conn, start=None, end=None):
         conn,
         min(s[1] for s in records).astimezone(UTC),
         max(s[2] for s in records).astimezone(UTC) + timedelta(minutes=1),
+        by_day,
     )
     return pd.DataFrame(
         [_night(conn, d, groups[d], naps[d], wear) for d in sorted(groups)],

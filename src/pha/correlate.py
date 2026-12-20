@@ -77,8 +77,8 @@ def join_events(conn, features, start=None, end=None, exclude_kinds=None):
     return table
 
 
-def analysis_table(conn, start=None, end=None, exclude_kinds=None):
-    features = build_features(conn, start, end)
+def analysis_table(conn, start=None, end=None, exclude_kinds=None, *, history=None):
+    features = build_features(conn, start, end) if history is None else history
     table = join_events(conn, features, start, end, exclude_kinds)
     for kind, spec in KINDS.items():
         count = kind + "_count"

@@ -54,7 +54,7 @@ def test_quality(app, monkeypatch):
     at, _path = app
     day = "2026-01-05"
     quality = SimpleNamespace(
-        summary=lambda db: {"日数": 7},
+        summary=lambda db, tables: {"日数": 7},
         wear_by_day=lambda db: pd.DataFrame({"date": [day], "wear_hours": [23]}),
         presence_by_day=lambda db: pd.DataFrame({"steps": [1]}, index=[day]),
         rollup_check=lambda db: pd.DataFrame(
@@ -176,13 +176,22 @@ def test_single_night_with_history(app):
     assert "あと 1 日分" in at.tabs[3].info[0].value
 
 
-def test_record_flow(app):
+def test_record_flow(app, monkeypatch):
+    from unittest.mock import Mock
+    from pha import report, quality
+
+    daily = Mock(wraps=report.daily_summary)
+    overview = Mock(wraps=quality.summary)
+    monkeypatch.setattr(report, "daily_summary", daily)
+    monkeypatch.setattr(quality, "summary", overview)
     at, path = app
     at.run()
     at.number_input[0].set_value(55.0)
     at.text_input[0].set_value("合成記録")
     at.button[0].click().run()
     assert not at.exception
+    assert daily.call_count == 2
+    assert overview.call_count == 1
     assert "55 mg" in [t.value for t in at.tabs[4].text]
     assert at.tabs[4].button[-1].disabled
     at.tabs[4].checkbox[0].check().run()
@@ -310,7 +319,12 @@ def test_report_consent_and_export(app, monkeypatch, tmp_path):
     )
 
 
-def test_report_actions(app):
+def test_report_actions(app, monkeypatch):
+    from unittest.mock import Mock
+    from pha import report
+
+    daily = Mock(wraps=report.daily_summary)
+    monkeypatch.setattr(report, "daily_summary", daily)
     at, _ = app
     at.run()
 
@@ -333,4 +347,5 @@ def test_report_actions(app):
     click("開始")
     click("終了")
     click("振り返る")
+    assert daily.call_count == 1
     assert any("95%区間" in m.value for m in at.tabs[6].markdown)

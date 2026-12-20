@@ -120,9 +120,9 @@ def list_suggestions(conn, status=None):
     return [dict(zip(keys, row)) for row in cursor]
 
 
-def generate(conn, day=None):
+def generate(conn, day=None, context=None):
     day = _today() if day is None else date.fromisoformat(str(day))
-    context = _Context(conn, day)
+    context = context or _Context(conn, day)
     ids = set()
     with conn:
         for rule, check, text in RULES:
