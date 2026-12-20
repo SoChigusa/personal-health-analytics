@@ -59,9 +59,8 @@ def _shifts(key, raw, covered):
             pos = x.index.get_loc(day) + 1
             n = x.iloc[pos-7:pos].count()
             prior = x.iloc[max(0, pos-28):pos-7].count()
-            message = (f"{first.date()}～{last.date()}の{NAMES[key]}は、"
-                       f"{day.date()}までの直近7日（測定{n}日）の中央値が"
-                       f"その前の{prior}日分の中央値より最大 {differences.at[day]:.3g} {unit} {direction}")
+            message = (f"{NAMES[key]}の直近7日（測定{n}日、〜{day.date()}）の中央値が、"
+                       f"その前の{prior}日分より最大 {differences.at[day]:.3g} {unit} {direction}")
             yield _event(first, last, "level_shift", details, message)
 
 

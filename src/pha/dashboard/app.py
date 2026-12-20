@@ -1,5 +1,7 @@
 """Local health data viewer."""
 
+import hashlib
+import json
 import sqlite3
 from contextlib import closing
 from datetime import date, datetime, timedelta
@@ -9,15 +11,14 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from pha import baseline, recovery, events
-from pha.dashboard import recovery_view as rv
-from pha import plot, sleep_score
-from pha.sleep import sleep_regularity_index
-from pha.dashboard import sleep_view as sv
+from pha import baseline, events, plot, recovery, sleep_score
 from pha.config import get_paths
+from pha.dashboard import recovery_view as rv
+from pha.dashboard import sleep_view as sv
 from pha.labels import HR, LABELS, NAMES, WEAR_NOTE
 from pha.resources import local_zone
 from pha.schema import DB_FILENAME
+from pha.sleep import sleep_regularity_index
 
 try:
     quality = import_module("pha.quality")
@@ -25,8 +26,9 @@ except ImportError:
     quality = None
 
 if quality is not None:
-    from pha import correlate, features
+    from pha import correlate, experiment, features, report, suggest
     from pha.dashboard import analysis_view as av
+    from pha.dashboard import report_view as pv
 
 COLUMNS = {
     "data_type": "項目",
@@ -77,14 +79,12 @@ def metadata(key):
 @st.cache_data(max_entries=4)
 def quality_data(key):
     with connect(key) as db:
-        return (
-            quality.summary(db),
-            quality.wear_by_day(db),
-            quality.presence_by_day(db),
-            quality.rollup_check(db),
-            quality.daily_metric_notes(db),
-            quality.gaps(db),
-        )
+        presence = quality.presence_by_day(db)
+        wear = quality.wear_by_day(db)
+        gaps = quality.gaps(db)
+        checks = quality.rollup_check(db)
+        summary = quality.summary(db, tables=(presence, wear, gaps, checks))
+        return summary, wear, presence, checks, quality.daily_metric_notes(db), gaps
 
 
 @st.cache_data(max_entries=6)
@@ -416,7 +416,7 @@ def activity(rows):
             )
 
 
-def save_event(path, action, *args):
+def save_change(path, action, *args):
     try:
         with closing(sqlite3.connect(path.as_uri() + "?mode=rw", uri=True)) as db:
             action(db, *args)
@@ -449,7 +449,7 @@ def records(key):
             amount = st.number_input(f"量（{spec.unit}）", min_value=0.0, value=None)
         note = st.text_input("メモ（必須）" if kind == "custom" else "メモ")
         if st.form_submit_button("追加"):
-            save_event(
+            save_change(
                 key[0],
                 events.add_event,
                 kind,
@@ -482,13 +482,19 @@ def records(key):
                 st.button("削除", key=f"delete_{r.id}", disabled=not confirm)
                 and confirm
             ):
-                save_event(key[0], events.remove_event, r.id)
+                save_change(key[0], events.remove_event, r.id)
+
+
+@st.cache_data(max_entries=4)
+def measurement_history(key):
+    with connect(key) as db:
+        return features.build_features(db)
 
 
 @st.cache_data(max_entries=4)
 def analysis_data(key, excluded):
     with connect(key) as db:
-        return correlate.analysis_table(db, exclude_kinds=excluded)
+        return correlate.analysis_table(db, exclude_kinds=excluded, history=measurement_history(key[:-1]))
 
 
 @st.cache_data(max_entries=6)
@@ -551,6 +557,174 @@ def analysis(key, start, end):
         )
 
 
+@st.cache_data(max_entries=6)
+def report_data(key, kind, day):
+    with connect(key) as db:
+        build = report.daily_summary if kind == "daily" else report.weekly_summary
+        return build(db, day)
+
+
+def reports(key, latest):
+    paths = get_paths()
+    period = st.radio("レポートの種類", ["日次", "週次"], horizontal=True)
+    kind = "daily" if period == "日次" else "weekly"
+    day = st.date_input("対象日（週次は最終日）", latest)
+    if day:
+        summary = report_data(key, kind, day)
+        markdown = report.render_markdown(summary, kind)
+        st.markdown(markdown)
+        if st.button("HTML で保存"):
+            path = paths.output_dir / "reports" / f"{kind}-{day}.html"
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(report.render_html(markdown) + "\n", encoding="utf-8")
+            except OSError:
+                st.error("保存先の空き容量と書き込み権限を確認してください。")
+            else:
+                st.success(f"保存しました　{path}")
+        explanation(paths, summary, kind)
+    suggestions(key, day)
+    experiments(key)
+
+
+@st.cache_data(max_entries=6)
+def suggestion_context(key, day):
+    with connect(key) as db:
+        return suggest._Context(db, day)
+
+
+def suggestions(key, day):
+    st.subheader("提案")
+    if st.button("提案を更新"):
+        save_change(key[0], suggest.generate, day, suggestion_context(key, day) if day else None)
+    with connect(key) as db:
+        rows = suggest.list_suggestions(db)
+    for status in ("new", "accepted", "done", "dismissed"):
+        group = [r for r in rows if r["status"] == status]
+        st.write(f"**{suggest.STATUS[status]}（{len(group)}件）**")
+        for row in group:
+            ident = row["id"]
+            rating = {1: "👍", -1: "👎"}.get(row["rating"], "未評価")
+            with st.container(border=True):
+                st.write(row["text"], rating)
+                st.caption(pv.evidence(row["evidence_json"]))
+                note = st.text_input(
+                    "メモ", row["user_note"] or "", key=f"note_{ident}"
+                )
+                buttons = st.columns(6)
+                for col, label, value in zip(
+                    buttons, ["👍", "👎", "メモを保存"], [1, -1, row["rating"]]
+                ):
+                    if col.button(label, key=f"s_{ident}_{label}"):
+                        save_change(key[0], suggest.rate, ident, value, note)
+                for col, target in zip(buttons[3:], ["accepted", "dismissed", "done"]):
+                    if col.button(
+                        suggest.STATUS[target],
+                        key=f"s_{ident}_{target}",
+                        disabled=status == target,
+                    ):
+                        save_change(key[0], suggest.set_status, ident, target, note)
+
+
+def review(db, ident, key):
+    history = measurement_history(key[:-1])
+    result = experiment.evaluate(db, ident, history=history)
+    figure = pv.trial_chart(history, result)
+    st.session_state.trial_review = (ident, result, figure, key)
+
+
+def experiments(key):
+    st.subheader("実験")
+    with st.form("plan"):
+        title = st.text_input("タイトル")
+        task = st.text_input("やること")
+        outcome = st.selectbox(
+            "目的の指標", features.COLUMNS, format_func=features.FEATURE_LABELS.get
+        )
+        days = st.number_input("日数", min_value=1, value=14)
+        lag = st.selectbox("遅れ（日）", [0, 1], index=1)
+        first = st.date_input("開始日", datetime.now(local_zone()).date())
+        if st.form_submit_button("計画を保存"):
+            save_change(key[0], experiment.plan, title, task, outcome, days, lag, first)
+    with connect(key) as db:
+        rows = db.execute(
+            """SELECT id,title,status,start_date,end_date,intervention,outcome,lag
+                             FROM experiments ORDER BY id DESC"""
+        ).fetchall()
+    for ident, title, status, first, last, task, outcome, lag in rows:
+        with st.container(border=True):
+            st.text(f"{title}　{experiment.STATUS[status]}　{first}〜{last}")
+            st.text(f"{task}　{features.FEATURE_LABELS[outcome]}　遅れ {lag}日")
+            actions = []
+            if status == "planned":
+                actions.append(("開始", experiment.start))
+            if status == "running":
+                actions.append(("終了", experiment.stop))
+            if status in ("planned", "running"):
+                actions.append(("中止", experiment.cancel))
+            actions.append(("振り返る", review))
+            for col, (label, action) in zip(st.columns(len(actions)), actions):
+                if col.button(label, key=f"trial_{ident}_{label}"):
+                    save_change(key[0], action, ident, *([key] if action is review else []))
+            current = st.session_state.get("trial_review")
+            if current and current[0] == ident and current[3] == key:
+                _, result, figure, _ = current
+                st.write(pv.statistics(result))
+                show_chart(figure, "比較できる記録がありません。")
+                st.write(result["interpretation"])
+                if result["events"]:
+                    st.write("期間中のイベント")
+                    table(pv.event_rows(result))
+                else:
+                    st.caption("期間中のイベント記録はありません。")
+
+
+def explanation(paths, summary, kind):
+    try:
+        llm = import_module("pha.llm")
+    except ImportError:
+        llm = None
+    if llm is None or not llm.is_enabled(paths):
+        st.caption("pha llm setup で有効にできます（既定では無効。送るのは集計値のみ）")
+        return
+    if "error" in summary:
+        return
+    st.subheader("LLM による説明")
+    try:
+        config = json.loads(
+            (paths.secrets_dir / "llm.json").read_text(encoding="utf-8")
+        )
+        url = config["base_url"]
+        target = pv.destination(url)
+        messages = llm.build_messages(summary, kind)
+    except (OSError, ValueError, KeyError, TypeError):
+        st.warning("送信先または送信内容を確認できません。")
+        return
+    with st.expander("送信内容を確認"):
+        st.json(messages)
+    token = hashlib.sha256(
+        json.dumps([url, config.get("model"), messages]).encode()
+    ).hexdigest()
+    if target == "手元で処理":
+        st.caption(target)
+        target = url
+    agreed = st.checkbox(
+        f"上の内容を{target}に送ることに同意します", key="agree_" + token
+    )
+    if st.button("説明を作成", disabled=not agreed, key="send_" + token) and agreed:
+        try:
+            st.session_state.explanation = (token, llm.explain(summary, kind, paths))
+        except (ValueError, OSError) as exc:
+            st.error(str(exc))
+    saved = st.session_state.get("explanation")
+    if saved and saved[0] == token:
+        result = saved[1]
+        st.text(result["text"])
+        st.caption(
+            f"モデル　{result['model']}　送信先　{pv.destination(result['base_url'])}"
+        )
+
+
 def main():
     st.set_page_config(page_title="健康データ", layout="wide")
     path = (get_paths().db_dir / DB_FILENAME).resolve()
@@ -558,7 +732,14 @@ def main():
     if not path.is_file():
         st.warning("データベースがありません。先に `pha sync` を実行してください。")
         return
-    key = (path, path.stat().st_mtime_ns)
+    with connect((path,)) as db:
+        revision = db.execute("""
+            SELECT count(*), max(fetch_id), max(ingested_at_utc) FROM ingested_fetches
+        """).fetchone()
+        sync_revision = db.execute("SELECT * FROM sync_state ORDER BY data_type").fetchall()
+        records_now = db.execute("SELECT * FROM events ORDER BY id").fetchall()
+    key = (path, revision, sync_revision)
+    event_key = (*key, hashlib.sha256(repr(records_now).encode()).hexdigest())
     sync, latest = metadata(key)
     dates = st.sidebar.date_input(
         "表示期間（現地日付）", (latest - timedelta(days=6), latest)
@@ -575,8 +756,8 @@ def main():
         return
     start, end = dates
     sessions, stages, rows, daily = observations(key, start, end)
-    a, b, c, recovery_tab, record_tab, analysis_tab, d, e = st.tabs(
-        ["概要", "心拍数", "睡眠", "回復", "記録", "分析", "活動", "日次指標"]
+    a, b, c, recovery_tab, record_tab, analysis_tab, report_tab, d, e = st.tabs(
+        ["概要", "心拍数", "睡眠", "回復", "記録", "分析", "レポート", "活動", "日次指標"]
     )
     with a:
         st.subheader("同期状態")
@@ -612,7 +793,12 @@ def main():
         if quality is None:
             st.info("分析には装着時間の集計が必要です。")
         else:
-            analysis(key, start, end)
+            analysis(event_key, start, end)
+    with report_tab:
+        if quality is None:
+            st.info("レポートには装着時間の集計が必要です。")
+        else:
+            reports(event_key, latest)
     with d:
         activity(rows)
     with e:
