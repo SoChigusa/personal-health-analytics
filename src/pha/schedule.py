@@ -39,11 +39,11 @@ def _run(cmd, *, data=None, check=True):
     return result
 
 
-def _status(registered, time=None):
-    print(f"登録済み 毎日 {time or '時刻不明'}" if registered else "未登録")
+def _status(registered, time, emit):
+    emit(f"登録済み 毎日 {time or '時刻不明'}" if registered else "未登録")
 
 
-def _mac(args, cwd, env, data):
+def _mac(args, cwd, env, data, emit):
     path = Path.home() / "Library/LaunchAgents" / (LABEL + ".plist")
     domain = f"gui/{os.getuid()}"
     remove = ["launchctl", "bootout", domain, str(path)]
@@ -54,13 +54,13 @@ def _mac(args, cwd, env, data):
             interval = plistlib.loads(path.read_bytes())["StartCalendarInterval"]
             time = f"{interval['Hour']:02}:{interval['Minute']:02}"
             if loaded.returncode:
-                print(f"設定ファイルあり（{time}）、launchd への登録を確認できません")
-        _status(loaded.returncode == 0, time)
-        print("スリープ中に予定時刻を過ぎた場合は、復帰後に実行されます。")
+                emit(f"設定ファイルあり（{time}）、launchd への登録を確認できません")
+        _status(loaded.returncode == 0, time, emit)
+        emit("スリープ中に予定時刻を過ぎた場合は、復帰後に実行されます。")
         try:
-            _manual(_read_cron())
+            _manual(_read_cron(), emit)
         except (OSError, RuntimeError) as exc:
-            print(f"手動同期の確認失敗 {exc}")
+            emit(f"手動同期の確認失敗 {exc}")
         return
     if args.action == "uninstall":
         if path.exists():
@@ -81,10 +81,10 @@ def _mac(args, cwd, env, data):
     bootstrap = ["launchctl", "bootstrap", domain, str(path)]
     fallback = ["launchctl", "load", "-w", str(path)]
     if args.dry_run:
-        print(path, content.decode(), sep="\n")
+        emit(path, content.decode(), sep="\n")
         if path.exists():
-            print(shlex.join(remove))
-        print(shlex.join(bootstrap), "||", shlex.join(fallback))
+            emit(shlex.join(remove))
+        emit(shlex.join(bootstrap), "||", shlex.join(fallback))
         return
     path.parent.mkdir(parents=True, exist_ok=True)
     logs.mkdir(parents=True, exist_ok=True)
@@ -113,10 +113,10 @@ def _read_cron():
     raise RuntimeError(f"crontab 読み込み失敗 {error}")
 
 
-def _manual(table):
+def _manual(table, emit):
     for line in table.split("\n"):
         if re.search(r"""(?:^|[/\s])pha['"]?\s+sync(?:\s|$)""", line.partition("#")[0]):
-            print(WARNING)
+            emit(WARNING)
             break
 
 
@@ -129,16 +129,16 @@ def _lines(table):
     return re.findall(r"[^\n]*\n|[^\n]+$", table)
 
 
-def _linux(args, cwd, env, data):
+def _linux(args, cwd, env, data, emit):
     table = "" if getattr(args, "dry_run", False) else _read_cron()
     lines = _lines(table)
     jobs = [line for line in lines if _owned(line)]
     if args.action != "uninstall":
-        print("cron の通知（notify-send）には DISPLAY / DBUS_SESSION_BUS_ADDRESS が必要な場合があります。")
+        emit("cron の通知（notify-send）には DISPLAY / DBUS_SESSION_BUS_ADDRESS が必要な場合があります。")
     if args.action == "status":
         match = re.match(r"\s*(\d+)\s+(\d+)\s", jobs[0]) if jobs else None
-        _status(bool(jobs), f"{int(match[2]):02}:{int(match[1]):02}" if match else None)
-        _manual(table)
+        _status(bool(jobs), f"{int(match[2]):02}:{int(match[1]):02}" if match else None, emit)
+        _manual(table, emit)
         return
     other = "".join(line for line in lines if not _owned(line))
     if other and not other.endswith("\n"):
@@ -153,7 +153,7 @@ def _linux(args, cwd, env, data):
         command = command.replace("%", r"\%")
         entry = f"{minute} {hour} * * * {command}{MARK}\n"
         if args.dry_run:
-            print(entry, end="")
+            emit(entry, end="")
             return
     elif not jobs:
         return
@@ -172,7 +172,7 @@ def _linux(args, cwd, env, data):
         _run(["crontab", "-"], data=os.fsencode(updated))
 
 
-def _windows(args, cwd, env, data):
+def _windows(args, cwd, env, data, emit):
     if args.action == "status":
         query = ["schtasks", "/Query", "/TN"]
         result = _run(query + [TASK, "/XML"], check=False)
@@ -182,9 +182,9 @@ def _windows(args, cwd, env, data):
             start = root.findtext(".//{*}CalendarTrigger/{*}StartBoundary")
             if start:
                 time = start.partition("T")[2][:5]
-        _status(not result.returncode, time)
+        _status(not result.returncode, time, emit)
         if not _run(query + ["PersonalHealthSync"], check=False).returncode:
-            print(WARNING)
+            emit(WARNING)
         return
     if args.action == "uninstall":
         _run(["schtasks", "/Delete", "/TN", TASK, "/F"])
@@ -198,20 +198,20 @@ def _windows(args, cwd, env, data):
     cmd = ["schtasks", "/Create", "/TN", TASK, "/SC", "DAILY", "/ST", args.time,
            "/TR", action, "/F"]
     if args.dry_run:
-        print(subprocess.list2cmdline(cmd))
+        emit(subprocess.list2cmdline(cmd))
     else:
         _run(cmd)
 
 
-def _last_run(data):
+def _last_run(data, emit):
     path = data / "state/daily.json"
     if path.is_file():
         state = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(state, dict) or not isinstance(state.get("stages"), dict):
             raise ValueError("前回の実行記録の形式が不正です")
-        print("前回の実行", _local_time(state.get("last_run_utc")))
+        emit("前回の実行", _local_time(state.get("last_run_utc")))
         for stage, result in state["stages"].items():
-            print(f"  {STAGES.get(stage, stage)} {RESULTS.get(result, result)}")
+            emit(f"  {STAGES.get(stage, stage)} {RESULTS.get(result, result)}")
 
 
 STAGES = {"sync": "差分同期", "daily": "日次レポート", "weekly": "週次レポート",
@@ -230,7 +230,25 @@ def _local_time(value):
         return "時刻不明"
 
 
+def execute(args):
+    from io import StringIO
+    output, errors = StringIO(), StringIO()
+
+    def emit(*values, file=None, **kwargs):
+        print(*values, file=errors if file else output, **kwargs)
+
+    code = _execute(args, emit)
+    return code, output.getvalue(), errors.getvalue()
+
+
 def _handle(args):
+    code, output, errors = execute(args)
+    print(output, end="")
+    print(errors, end="", file=sys.stderr)
+    return code
+
+
+def _execute(args, emit):
     try:
         paths = config.get_paths()
         cwd = config.ROOT if (config.ROOT / "pyproject.toml").is_file() else Path.home()
@@ -242,25 +260,25 @@ def _handle(args):
             raise ValueError(f"未対応の OS {sys.platform}")
         data = paths.data_dir.absolute()
         try:
-            backend(args, cwd, env, data)
+            backend(args, cwd, env, data, emit)
         except FileNotFoundError as exc:
             if backend is not _linux or exc.filename not in (None, "crontab"):
                 raise
             message = ("crontab が見つかりません。cron をインストールするか、"
                        "systemd のタイマーなど別の方法で pha daily を定期実行してください")
             if args.action != "status":
-                print(message, file=sys.stderr)
+                emit(message, file=sys.stderr)
                 return 1
-            print(message)
+            emit(message)
         if args.action == "status":
-            _last_run(data)
+            _last_run(data, emit)
         elif args.action == "uninstall":
-            print("定期実行を解除しました")
+            emit("定期実行を解除しました")
         elif not args.dry_run:
-            print(f"毎日 {args.time} に登録しました")
+            emit(f"毎日 {args.time} に登録しました")
         return 0
     except (OSError, ValueError, RuntimeError, ET.ParseError, plistlib.InvalidFileException) as exc:
-        print(f"定期実行の処理に失敗しました {exc}", file=sys.stderr)
+        emit(f"定期実行の処理に失敗しました {exc}", file=sys.stderr)
         return 1
 
 

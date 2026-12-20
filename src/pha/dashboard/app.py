@@ -13,6 +13,7 @@ import streamlit as st
 
 from pha import baseline, events, fmt, plot, recovery, sleep_score
 from pha.config import get_paths
+from pha.dashboard import settings
 from pha.dashboard import recovery_view as rv
 from pha.dashboard import sleep_view as sv
 from pha.labels import HR, LABELS, NAMES, WEAR_NOTE
@@ -713,7 +714,7 @@ def explanation(paths, summary, kind):
     except ImportError:
         llm = None
     if llm is None or not llm.is_enabled(paths):
-        st.caption("pha llm setup で有効にできます（既定では無効。送るのは集計値のみ）")
+        st.caption("「設定」で有効にできます（既定では無効。送るのは集計値のみ）")
         return
     if "error" in summary:
         return
@@ -757,8 +758,13 @@ def main():
     st.set_page_config(page_title="健康データ", layout="wide")
     path = (get_paths().db_dir / DB_FILENAME).resolve()
     st.sidebar.caption(f"保存先　{path}")
+    paths = get_paths()
+    if quality is not None:
+        settings.sidebar(paths)
     if not path.is_file():
-        st.warning("データベースがありません。先に `pha sync` を実行してください。")
+        st.warning("データベースがありません。「設定」でサインインし、「今すぐ同期」を押してください（端末では `pha sync`）。")
+        with st.tabs(["設定"])[0]:
+            settings.render(paths, quality is not None)
         return
     with connect((path,)) as db:
         revision = db.execute("""
@@ -786,7 +792,7 @@ def main():
         return
     start, end = dates
     sessions, stages, rows, daily = observations(key, start, end)
-    a, b, c, recovery_tab, record_tab, analysis_tab, report_tab, d, e = st.tabs(
+    a, b, c, recovery_tab, record_tab, analysis_tab, report_tab, d, e, preferences = st.tabs(
         [
             "概要",
             "心拍数",
@@ -797,6 +803,7 @@ def main():
             "レポート",
             "活動",
             "日次指標",
+            "設定",
         ]
     )
     with a:
@@ -843,6 +850,8 @@ def main():
             chart(plot.plot_daily(daily))
         else:
             st.info("日次指標なし")
+    with preferences:
+        settings.render(paths, quality is not None)
 
 
 main()
