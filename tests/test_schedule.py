@@ -126,9 +126,24 @@ def test_windows(run, tmp_path, monkeypatch, capsys):
     state = tmp_path / "my data/state/daily.json"
     state.parent.mkdir(parents=True)
     state.write_text(json.dumps(dict(last_run_utc="2026-01-02T15:00Z", stages={"sync": "success"})))
+    from datetime import timezone
+
+    import pha.resources
+    monkeypatch.setattr(pha.resources, "local_zone", lambda: timezone.utc)
     assert invoke("status") == 0
     out = capsys.readouterr().out
-    assert all(x in out for x in [s.WARNING, "13:45", "2026-01-02T15:00Z", "sync success"])
+    assert all(x in out for x in [s.WARNING, "13:45", "2026-01-02 15:00（現地）", "差分同期 成功"])
     assert run.call_args.args[0] == ["schtasks", "/Query", "/TN", "PersonalHealthSync"]
     assert invoke("uninstall") == 0
     assert run.call_args.args[0] == ["schtasks", "/Delete", "/TN", "PersonalHealthDaily", "/F"]
+
+
+@pytest.mark.parametrize("action,code", [("status", 0), ("install", 1), ("uninstall", 1)])
+def test_missing_crontab(run, capsys, action, code):
+    run.side_effect = FileNotFoundError(2, "No such file or directory", "crontab")
+    assert invoke(action) == code
+    output = capsys.readouterr()
+    assert (output.out + output.err).strip() == (
+        "crontab が見つかりません。cron をインストールするか、"
+        "systemd のタイマーなど別の方法で pha daily を定期実行してください"
+    )

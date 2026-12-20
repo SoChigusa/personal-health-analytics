@@ -209,9 +209,25 @@ def _last_run(data):
         state = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(state, dict) or not isinstance(state.get("stages"), dict):
             raise ValueError("前回の実行記録の形式が不正です")
-        print("前回の実行", state.get("last_run_utc", "時刻不明"))
+        print("前回の実行", _local_time(state.get("last_run_utc")))
         for stage, result in state["stages"].items():
-            print(f"  {stage} {result}")
+            print(f"  {STAGES.get(stage, stage)} {RESULTS.get(result, result)}")
+
+
+STAGES = {"sync": "差分同期", "daily": "日次レポート", "weekly": "週次レポート",
+          "suggest": "提案の更新", "notify": "通知"}
+RESULTS = {"success": "成功", "skipped": "省略", "failed": "失敗", "auth_error": "再ログインが必要",
+           "sent": "送信", "unavailable": "利用不可", "disabled": "無効"}
+
+
+def _local_time(value):
+    from datetime import datetime
+
+    from .resources import local_zone
+    try:
+        return datetime.fromisoformat(value).astimezone(local_zone()).strftime("%Y-%m-%d %H:%M（現地）")
+    except (TypeError, ValueError):
+        return "時刻不明"
 
 
 def _handle(args):
@@ -225,7 +241,17 @@ def _handle(args):
         if backend is None:
             raise ValueError(f"未対応の OS {sys.platform}")
         data = paths.data_dir.absolute()
-        backend(args, cwd, env, data)
+        try:
+            backend(args, cwd, env, data)
+        except FileNotFoundError as exc:
+            if backend is not _linux or exc.filename not in (None, "crontab"):
+                raise
+            message = ("crontab が見つかりません。cron をインストールするか、"
+                       "systemd のタイマーなど別の方法で pha daily を定期実行してください")
+            if args.action != "status":
+                print(message, file=sys.stderr)
+                return 1
+            print(message)
         if args.action == "status":
             _last_run(data)
         elif args.action == "uninstall":

@@ -20,7 +20,7 @@ def run(monkeypatch):
 def test_command(run, monkeypatch, tmp_path, platform, tool):
     monkeypatch.setattr(notify.sys, "platform", platform)
     path = tmp_path / "a b.html"
-    assert notify.send("朝", "あ" * 300, open_path=path)
+    assert notify.send("朝", "あ" * 300, open_path=path) == "sent"
     cmd, = run.call_args.args
     options = run.call_args.kwargs
     assert options["shell"] is False and options["timeout"] == 10
@@ -36,8 +36,8 @@ def test_command(run, monkeypatch, tmp_path, platform, tool):
 
 def test_fallback(run, monkeypatch):
     monkeypatch.setattr(notify.sys, "platform", "darwin")
-    monkeypatch.setattr(notify.shutil, "which", lambda name: None)
-    assert notify.send('a"b', r'c\d"')
+    monkeypatch.setattr(notify.shutil, "which", lambda name: name if name == "osascript" else None)
+    assert notify.send('a"b', r'c\d"') == "sent"
     assert run.call_args.args[0] == [
         "osascript", "-e", r'display notification "c\\d\"" with title "a\"b"'
     ]
@@ -46,13 +46,19 @@ def test_fallback(run, monkeypatch):
 def test_failure(run, monkeypatch):
     monkeypatch.setattr(notify.sys, "platform", "linux")
     monkeypatch.setenv("PHA_NOTIFY", "0")
-    assert not notify.send("", "")
+    assert notify.send("", "") == "disabled"
     run.assert_not_called()
     monkeypatch.delenv("PHA_NOTIFY")
     run.return_value.returncode = 1
-    assert not notify.send("", "")
+    assert notify.send("", "") == "failed"
     run.side_effect = notify.subprocess.TimeoutExpired("notify-send", 10)
-    assert not notify.send("", "")
-    monkeypatch.setattr(notify.shutil, "which", lambda name: None)
-    assert not notify.send("", "")
+    assert notify.send("", "") == "failed"
     assert run.call_count == 2
+
+
+@pytest.mark.parametrize("platform", ["linux", "darwin", "win32"])
+def test_unavailable(run, monkeypatch, platform):
+    monkeypatch.setattr(notify.sys, "platform", platform)
+    monkeypatch.setattr(notify.shutil, "which", lambda name: None)
+    assert notify.send("", "") == "unavailable"
+    run.assert_not_called()

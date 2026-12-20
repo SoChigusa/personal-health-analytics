@@ -24,7 +24,7 @@ def setup(tmp_path, monkeypatch):
     monkeypatch.setattr(daily.resources, "local_zone", lambda: UTC)
     monkeypatch.setattr(daily, "datetime", Mock(now=lambda zone: datetime(2026, 1, 5, tzinfo=zone)))
     sync = Mock(return_value=0)
-    send = Mock(return_value=True)
+    send = Mock(return_value="sent")
     monkeypatch.setattr(daily.sync, "run_sync", sync)
     monkeypatch.setattr(daily.notify, "send", send)
     return daily.get_paths(), sync, send
@@ -47,6 +47,7 @@ def test_monday_and_repeat(setup):
     target = send.call_args.kwargs["open_path"]
     assert target.exists() and target.with_suffix(".md").exists()
     state = json.loads((paths.data_dir / "state/daily.json").read_text())
+    assert state["stages"].pop("notify") == "sent"
     assert set(state["stages"].values()) == {"success"}
     assert state["last_notified_date"] == target.stem.removeprefix("daily-")
     assert list(target.parent.glob("weekly-*.html"))
@@ -91,15 +92,27 @@ def test_sync_callback(tmp_path, monkeypatch):
     assert daily._sync(paths, UTC) == "failed"
 
 
-def test_retry_after_failed_notification(setup):
+@pytest.mark.parametrize("status,code,label", [
+    ("failed", 1, "失敗"),
+    ("unavailable", 0, "利用不可（通知の手段が見つかりません）"),
+    ("disabled", 0, "無効（PHA_NOTIFY=0）"),
+])
+def test_retry_notification(setup, monkeypatch, capsys, status, code, label):
     paths, sync, send = setup
     demo.make_demo_db(paths.db_dir / DB_FILENAME)
-    send.return_value = False
-    assert run("--weekly", "never") == 1
+    send.return_value = status
+    if status == "disabled":
+        monkeypatch.setenv("PHA_NOTIFY", "0")
+    assert run("--weekly", "never") == code
+    assert f"通知 {label}" in capsys.readouterr().out.splitlines()
     state = json.loads((paths.data_dir / "state/daily.json").read_text())
     assert state["last_notified_date"] is None
-    assert state["stages"]["notify"] == "failed"
-    send.return_value = True
+    assert state["stages"]["notify"] == status
+    if status == "disabled":
+        send.assert_not_called()
+        monkeypatch.delenv("PHA_NOTIFY")
+    send.reset_mock()
+    send.return_value = "sent"
     assert run("--weekly", "never") == 0
     assert run("--no-notify", "--weekly", "never") == 0
-    assert send.call_count == 2
+    send.assert_called_once()

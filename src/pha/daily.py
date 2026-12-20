@@ -11,7 +11,9 @@ from .config import get_paths
 LOGIN = "再ログインが必要です：pha auth login を実行してください"
 LABELS = dict(sync="差分同期", daily="日次レポート", weekly="週次レポート",
               suggest="提案の更新", notify="通知")
-STATUS = dict(success="成功", failed="失敗", skipped="省略", auth_error=LOGIN)
+STATUS = dict(success="成功", failed="失敗", skipped="省略", auth_error=LOGIN,
+              sent="成功", unavailable="利用不可（通知の手段が見つかりません）",
+              disabled="無効（PHA_NOTIFY=0）")
 
 
 def _sync(paths, zone):
@@ -98,7 +100,9 @@ def _run(args):
     summary = target = count = None
     for key, label in LABELS.items():
         status, detail = "skipped", ""
-        if enabled[key]:
+        if key == "notify" and not args.no_notify and not enabled[key]:
+            status = "disabled"
+        elif enabled[key]:
             try:
                 status = "success"
                 if key == "sync":
@@ -122,10 +126,9 @@ def _run(args):
                         parts = [LOGIN] if login else []
                         if fresh:
                             parts.append(_message(summary, count))
-                        if not notify.send(f"健康データ {day or today}", "。".join(parts),
-                                           open_path=target):
-                            status = "failed"
-                        elif fresh:
+                        status = notify.send(f"健康データ {day or today}", "。".join(parts),
+                                             open_path=target)
+                        if status == "sent" and fresh:
                             state["last_notified_date"] = day
                     else:
                         status = "skipped"
