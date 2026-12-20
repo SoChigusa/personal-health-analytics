@@ -11,15 +11,14 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
 from .config import get_paths
-from .labels import AVG, HR, HRV, LABELS, RESP, RMSSD, TEMP
+from .labels import AVG, DAILY, HR, HRV, LABELS, RESP, RMSSD, TEMP
 from .schema import DB_FILENAME
 
-DAILY = {
-    "daily-resting-heart-rate": "安静時心拍数",
-    "daily-heart-rate-variability": "日次 HRV",
-    "daily-oxygen-saturation": "SpO₂",
-    "daily-respiratory-rate": "呼吸数",
-    "daily-sleep-temperature-derivations": "睡眠時皮膚温",
+STAGE_COLORS = {
+    "AWAKE": "#ED821F",
+    "REM": "#55CBE8",
+    "LIGHT": "#3578D4",
+    "DEEP": "#153878",
 }
 TYPES = [HR, HRV, RESP, "sleep", "steps", *DAILY]
 
@@ -42,6 +41,16 @@ def _load(db, table, data_type, start, end):
     elif data_type:
         query += " WHERE data_type = ?"
         params.append(data_type)
+    # Bound the SQL scan conservatively for offsets up to one day.
+    # Exact local-date filtering still happens after restoring offsets.
+    if table == "samples" and data_type and start and end:
+        query += " AND time_utc >= ? AND time_utc < ?"
+        params.extend(
+            [
+                (pd.Timestamp(start) - pd.Timedelta(days=1)).date().isoformat(),
+                (pd.Timestamp(end) + pd.Timedelta(days=2)).date().isoformat(),
+            ]
+        )
     df = pd.read_sql(query, db, params=params)
     for col in df.columns:
         if col.endswith("_utc"):
@@ -130,11 +139,75 @@ def _points(df, name, unit, gap_minutes=None):
     )
 
 
-def plot_heart_rate(df, gap_minutes=15):
-    name, unit = LABELS[HR, "beatsPerMinute"]
-    return _figure(name, f"{name}（{unit}）").add_trace(
-        _points(df, name, unit, gap_minutes)
+def aggregate_heart_rate(df, resolution, gap_minutes=15):
+    """Keep separate UTC runs even when the clock repeats a local bin."""
+    breaks = (df.time_utc.diff() > pd.Timedelta(minutes=gap_minutes)) | (
+        df.utc_offset != df.utc_offset.shift()
+    ).fillna(True)
+    runs = breaks.cumsum().rename("run")
+    offset = pd.tseries.frequencies.to_offset(resolution)
+    if not isinstance(offset, pd.offsets.Tick):
+        # Calendar offsets (weeks, months) have variable duration.
+        return (
+            df.groupby([runs, pd.Grouper(key="local_time", freq=offset)])
+            .value.agg(["min", "max", "median"])
+            .reset_index()
+        )
+    bins = df.local_time.dt.floor(offset)
+    return (
+        df.value.groupby([runs, bins], sort=False)
+        .agg(["min", "max", "median"])
+        .reset_index()
     )
+
+
+def heart_rate_figure(df, gap_minutes=15, resolution="auto", start=None, end=None):
+    name, unit = LABELS[HR, "beatsPerMinute"]
+    fig = _figure(name, f"{name}（{unit}）")
+    if resolution == "auto" and len(df):
+        first = pd.Timestamp(start or df.local_time.min()).normalize()
+        last = pd.Timestamp(end or df.local_time.max()).normalize()
+        days = (last - first).days + 1
+        resolution = "raw" if days <= 2 else "5min" if days <= 7 else "15min"
+    if resolution == "raw" or df.empty:
+        return fig.add_trace(_points(df, name, unit, gap_minutes))
+
+    stats = aggregate_heart_rate(df, resolution, gap_minutes)
+    x, median, band_x, band_y = [], [], [], []
+    # Close each polygon independently so the fill cannot span a gap.
+    for _, rows in stats.groupby("run"):
+        times = rows.local_time.map(lambda t: t.isoformat()).tolist()
+        if x:
+            for values in (x, median, band_x, band_y):
+                values.append(None)
+        x.extend(times)
+        median.extend(rows["median"])
+        band_x.extend(times + times[::-1])
+        band_y.extend(rows["min"].tolist() + rows["max"].tolist()[::-1])
+    label = {"5min": "5分", "15min": "15分"}.get(resolution, resolution)
+    fig.update_layout(title=f"{name}（{label}ごと）")
+    fig.add_scatter(
+        x=band_x,
+        y=band_y,
+        name="最小〜最大",
+        fill="toself",
+        mode="lines",
+        line={"width": 0},
+        fillcolor="rgba(35,130,200,.22)",
+        connectgaps=False,
+        hoveron="points",
+    )
+    return fig.add_scatter(
+        x=x,
+        y=median,
+        name="中央値",
+        mode="lines+markers",
+        marker={"size": 3},
+        connectgaps=False,
+    )
+
+
+plot_heart_rate = heart_rate_figure
 
 
 def plot_hrv(samples, daily):
@@ -180,32 +253,54 @@ def plot_daily(df):
     return fig.update_layout(title="日次指標", height=300 * len(panels))
 
 
+def _stage_order(df):
+    stages = set(df.stage.dropna())
+    known = [stage for stage in STAGE_COLORS if stage in stages]
+    return known + sorted(stages.difference(STAGE_COLORS))
+
+
 def plot_hypnogram(df):
     fig = _figure("睡眠段階（現地の起床日で選択）", "睡眠段階")
     nights = list(df.groupby("night"))
     buttons = []
+    owners = []
+    order = _stage_order(df)
     for i, (night, rows) in enumerate(nights):
+        fig.add_trace(_night_trace(rows).update(
+            mode="lines", line=dict(color="#8995A5", width=1),
+            showlegend=False, hoverinfo="skip", hovertemplate=None, visible=i == 0,
+        ))
+        owners.append(i)
+        for stage in order:
+            subset = rows[rows.stage == stage]
+            if subset.empty:
+                continue
+            fig.add_trace(_night_trace(subset).update(
+                name=stage, visible=i == 0,
+                line=dict(color=STAGE_COLORS.get(stage, "#777777"), width=4),
+            ))
+            owners.append(i)
+    for i, (night, _) in enumerate(nights):
         label = str(night.date())
-        fig.add_trace(_night_trace(rows).update(name=label, visible=i == 0))
         buttons.append(
             dict(
                 label=label,
                 method="update",
                 args=[
-                    {"visible": [j == i for j in range(len(nights))]},
+                    {"visible": [j == i for j in owners]},
                     {"xaxis.autorange": True},
                 ],
             )
         )
     fig.update_layout(
-        showlegend=False,
+        showlegend=True,
         margin=dict(t=110),
         updatemenus=[
             dict(buttons=buttons, x=1, xanchor="right", y=1.02, yanchor="bottom")
         ],
     )
     fig.update_yaxes(
-        categoryorder="array", categoryarray=["DEEP", "LIGHT", "REM", "AWAKE"]
+        categoryorder="array", categoryarray=order[::-1]
     )
     return fig
 
@@ -235,14 +330,16 @@ def plot_sleep_totals(df):
     minutes = (df.end_utc - df.start_utc).dt.total_seconds() / 60
     totals = minutes.groupby([df.stage, df.night]).sum()
     fig = _figure("夜ごとの睡眠段階別合計", "時間 (分)", "起床日（現地）")
-    for stage, values in totals.groupby(level=0):
+    for stage in _stage_order(df):
+        values = totals.loc[[stage]]
         fig.add_bar(
             x=values.index.get_level_values(1),
             y=values,
             name=stage,
+            marker_color=STAGE_COLORS.get(stage, "#777777"),
             hovertemplate="%{x|%Y-%m-%d}<br>%{y} 分",
         )
-    return fig.update_layout(barmode="stack")
+    return fig.update_layout(barmode="stack", legend_traceorder="normal")
 
 
 def plot_steps(df, freq=None):
@@ -270,14 +367,20 @@ def plot_steps(df, freq=None):
     )
 
 
-def figures(db, start=None, end=None, types=None, gap_minutes=15):
+def figures(db, start=None, end=None, types=None, gap_minutes=15, hr_resolution="auto"):
     selected = set(types or TYPES)
     daily = load_daily(db, None, start, end)
     daily = daily[daily.data_type.isin(selected)]
     if HR in selected:
         hr = load_samples(db, HR, start, end).dropna(subset=["local_time"])
         hr = hr[hr.field == "beatsPerMinute"]
-        yield HR, "心拍数", plot_heart_rate(hr, gap_minutes) if len(hr) else None
+        yield (
+            HR,
+            "心拍数",
+            heart_rate_figure(hr, gap_minutes, hr_resolution, start, end)
+            if len(hr)
+            else None,
+        )
     if HRV in selected or "daily-" + HRV in selected:
         samples = load_samples(db, HRV, start, end).dropna(subset=["local_time"])
         if HRV not in selected:
@@ -363,6 +466,7 @@ def register(subparsers):
     parser.add_argument("--end", type=date.fromisoformat)
     parser.add_argument("--types", nargs="+", choices=TYPES)
     parser.add_argument("--gap-minutes", type=float, default=15)
+    parser.add_argument("--hr-resolution", default="auto")
     parser.add_argument("--cdn", action="store_true")
 
     def run(args):
@@ -376,6 +480,14 @@ def register(subparsers):
             start = end - timedelta(days=args.days - 1)
         if bool(start) != bool(end) or (start and start > end):
             parser.error("--start と --end を日付順に指定してください")
+        if args.hr_resolution not in ("auto", "raw"):
+            try:
+                if pd.tseries.frequencies.to_offset(args.hr_resolution).n <= 0:
+                    raise ValueError
+            except ValueError:
+                parser.error(
+                    "--hr-resolution は auto、raw または正の集約間隔（例 5min）を指定してください"
+                )
         paths = get_paths()
         path = paths.db_dir / DB_FILENAME
         if not path.is_file():
@@ -389,6 +501,7 @@ def register(subparsers):
                 end=end,
                 types=args.types,
                 gap_minutes=args.gap_minutes,
+                hr_resolution=args.hr_resolution,
             )
         )
         return 0

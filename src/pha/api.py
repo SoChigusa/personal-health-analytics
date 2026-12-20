@@ -1,7 +1,7 @@
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from email.utils import parsedate_to_datetime
 from urllib.parse import urlencode
 
@@ -46,13 +46,15 @@ class HealthClient:
         self.base_url = base_url.rstrip("/")
         self.sleep = sleep or time.sleep
 
-    def _get(self, path: str, params: dict) -> PageResult:
+    def _request(self, path: str, params: dict, *, post=False) -> PageResult:
         url = f"{self.base_url}/users/me/{path}"
+        send = self.session.post if post else self.session.get
+        payload = {"json" if post else "params": params}
         tokens = [self.token_provider()]
         retries = 0
         while True:
-            response = self.session.get(
-                url, params=params, timeout=30,
+            response = send(
+                url, **payload, timeout=30,
                 headers={"Authorization": f"Bearer {tokens[-1]}"},
             )
             status = response.status_code
@@ -72,13 +74,13 @@ class HealthClient:
                     if token:
                         message = message.replace(token, "[redacted]")
                 raise ApiError(status, message)
-            query = "?" + urlencode(params) if params else ""
+            query = "?" + urlencode(params) if params and not post else ""
             return PageResult(url + query, params, status,
                               datetime.now(UTC).isoformat(), response.json())
 
-    def _pages(self, path, params):
+    def _pages(self, path, params, *, post=False):
         while True:
-            page = self._get(path, params)
+            page = self._request(path, params, post=post)
             yield page
             token = page.body.get("nextPageToken")
             if not token:
@@ -108,4 +110,17 @@ class HealthClient:
         return result
 
     def get_profile(self) -> dict:
-        return self._get("profile", {}).body
+        return self._request("profile", {}).body
+
+    def daily_roll_up(self, data_type: str, start: date, end: date,
+                      window_days: int = 1, data_source_family: str | None = None
+                      ) -> Iterator[PageResult]:
+        """Aggregate civil days in [start, end). PageResult.params holds the POST body."""
+        def civil(day):
+            return {"date": {"year": day.year, "month": day.month, "day": day.day}}
+
+        body = {"range": {"start": civil(start), "end": civil(end)},
+                "windowSizeDays": window_days}
+        if data_source_family is not None:
+            body["dataSourceFamily"] = data_source_family
+        return self._pages(f"dataTypes/{data_type}/dataPoints:dailyRollUp", body, post=True)

@@ -9,6 +9,7 @@ requires-python = ">=3.11"
 dependencies = ["requests", "plotly", "pandas", "tzlocal", "tzdata; sys_platform == 'win32'"]
 
 [project.optional-dependencies]
+dashboard = ["streamlit>=1.40"]
 dev = ["pytest"]
 
 [project.scripts]

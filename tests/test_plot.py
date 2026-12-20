@@ -15,10 +15,15 @@ def test_figures(tmp_path):
         assert len(figs["daily"].data) == 6
         assert len(figs["sleep"].data) == 4
         hyp = figs["hypnogram"]
-        assert [t.visible for t in hyp.data] == [True, False]
+        for traces in (figs["sleep"].data, hyp.data[1:5]):
+            assert [t.name for t in traces] == ["AWAKE", "REM", "LIGHT", "DEEP"]
+            for t in traces:
+                color = t.marker.color if t.type == "bar" else t.line.color
+                assert color == plot.STAGE_COLORS[t.name]
+        assert [t.visible for t in hyp.data] == [True] * 5 + [False] * 5
         buttons = hyp.layout.updatemenus[0].buttons
         assert [b.label for b in buttons] == ["2026-01-05", "2026-01-06"]
-        assert buttons[1].args[0]["visible"] == [False, True]
+        assert buttons[1].args[0]["visible"] == [False] * 5 + [True] * 5
         intervals = plot.load_intervals(db, "steps")
         expected = intervals.groupby(intervals.local_time.dt.date).value.sum()
         bars = figs["steps-daily"].data[0]
@@ -76,3 +81,41 @@ def test_daily_panels(tmp_path):
         assert trace.mode == "lines+markers"
         assert trace.y[2] is None
         assert trace.connectgaps is False
+
+
+def test_aggregate():
+    import pandas as pd
+
+    utc = pd.to_datetime(
+        ["2026-01-01 " + t for t in ["00:01", "00:02", "00:03", "00:25", "00:26"]],
+        utc=True,
+    )
+    rows = pd.DataFrame(
+        {
+            "time_utc": utc,
+            "local_time": utc.tz_localize(None)
+            + pd.to_timedelta([2, 2, 2, 2, 1], unit="m"),
+            "utc_offset": ["120s"] * 4 + ["60s"],
+            "value": [50, 90, 55, 70, 75],
+        }
+    )
+    result = plot.aggregate_heart_rate(rows, "5min")
+    assert result.local_time.dt.minute.tolist() == [0, 5, 25, 25]
+    assert result[["min", "median", "max"]].values.tolist() == [
+        [50, 70, 90],
+        [55] * 3,
+        [70] * 3,
+        [75] * 3,
+    ]
+    for days, unit in [(2, None), (7, "5分"), (8, "15分")]:
+        fig = plot.heart_rate_figure(rows, start="2026-01-01", end=f"2026-01-0{days}")
+        if unit:
+            assert unit in fig.layout.title.text
+            assert fig.data[0].fill == "toself"
+            assert all(list(trace.y).count(None) == 2 for trace in fig.data)
+        else:
+            assert fig.data[0].type == "scattergl"
+    assert (
+        plot.heart_rate_figure(rows, resolution="raw", end="2026-02-01").data[0].type
+        == "scattergl"
+    )

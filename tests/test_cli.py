@@ -8,7 +8,7 @@ def test_all_commands_registered(capsys):
     with pytest.raises(SystemExit):
         main(["--help"])
     out = capsys.readouterr().out
-    for command in ("auth", "fetch", "devices", "ingest", "status", "plot", "demo", "sync"):
+    for command in ("auth", "fetch", "devices", "ingest", "status", "plot", "demo", "sync", "quality", "dashboard"):
         assert command in out
 
 

@@ -31,6 +31,7 @@ def setup_sync(tmp_path, monkeypatch):
         return response
 
     monkeypatch.setattr("requests.Session.get", get)
+    monkeypatch.setattr("requests.Session.post", Mock(return_value=Mock(status_code=403)))
 
     def run(*argv):
         args = parser.parse_args(argv)
@@ -172,3 +173,26 @@ def test_prune_keeps_points_near_start_of_civil_filtered_window(tmp_path, monkey
     manifest["filter"] = 'steps.interval.start_time >= "2026-12-10T04:00:00Z"'
     assert ingest._prune(db, "steps", "intervals", manifest, "new") == 1
     db.close()
+
+
+def test_rollup(setup_sync, monkeypatch, capsys):
+    import json
+    run, _, _, _, paths = setup_sync
+    response = Mock(status_code=200)
+    body = {"rollupDataPoints": [{"civilStartTime": {"date": dict(year=2026, month=12, day=20)},
+                                  "steps": {"countSum": "0"}}]}
+    response.json.return_value = body
+    post = Mock(return_value=response)
+    monkeypatch.setattr("requests.Session.post", post)
+    args = ("sync", "--types", "steps", "--initial-days", "1", "--tz", "UTC")
+    assert run(*args) == 0
+    manifest, = (paths.raw_dir / "_rollup").glob("steps/*/manifest.json")
+    assert json.loads(manifest.read_text())["request_bodies"] == [post.call_args.kwargs["json"]]
+    assert json.loads(manifest.with_name("page-0001.json").read_text()) == body
+    assert run(*args, "--no-rollup") == 0
+    post.assert_called_once()
+    post.side_effect = RuntimeError()
+    assert run(*args) == 0
+    assert "警告" in capsys.readouterr().out
+    with closing(ingest.connect(paths)) as conn:
+        assert conn.execute("SELECT date,value FROM api_daily_rollups").fetchall() == [("2026-12-20", 0)]

@@ -47,3 +47,24 @@ LABELS = {
         ]
     },
 }
+
+DAILY = {
+    "daily-resting-heart-rate": "安静時心拍数",
+    "daily-heart-rate-variability": "日次 HRV",
+    "daily-oxygen-saturation": "SpO₂（日次）",
+    "daily-respiratory-rate": "呼吸数（日次）",
+    TEMP: "睡眠時皮膚温",
+}
+NAMES = {
+    **DAILY,
+    HR: "心拍数",
+    HRV: "心拍変動（測定値）",
+    RESP: "睡眠中の呼吸数",
+    "oxygen-saturation": "SpO₂（測定値）",
+    "sleep": "睡眠",
+    "exercise": "運動",
+    "steps": "歩数",
+    "distance": "距離",
+    "active-energy-burned": "活動時消費エネルギー",
+}
+WEAR_NOTE = "時差が変わった日は 1 日の長さが 24 時間と異なる"

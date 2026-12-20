@@ -1,7 +1,7 @@
 """Incremental synchronization of archived Google Health data."""
 import sqlite3
 from contextlib import closing
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from . import fetch, ingest
@@ -42,12 +42,49 @@ def _record(db, name, now, fetch_id, end=None, error=None):
               fetch_id, "success" if end else "failed", error))
 
 
+ROLLUPS = {"steps": "countSum", "distance": "millimetersSum",
+           "active-energy-burned": "kcalSum"}
+
+
+def _rollup(client, paths, db, name, start, end):
+    manifest = dict(data_type=name, start=start.isoformat(), end=end.isoformat(),
+                    method="POST", request_bodies=[])
+    results = []
+
+    def pages():
+        cursor = start
+        while cursor < end:
+            stop = min(cursor + timedelta(days=90), end)
+            for page in client.daily_roll_up(name, cursor, stop):
+                manifest["request_bodies"].append(page.params)
+                results.append(page)
+                yield page
+            cursor = stop
+
+    dest = fetch._archive(paths.raw_dir / "_rollup" / name, manifest, pages(),
+                          "rollupDataPoints")
+    field = ROLLUPS[name]
+    prop = ingest.TYPES[name][1]
+    with db:
+        db.execute("DELETE FROM api_daily_rollups WHERE data_type=? AND date>=? AND date<?",
+                   (name, manifest["start"], manifest["end"]))
+        for page in results:
+            for point in page.body.get("rollupDataPoints", []):
+                value = point.get(prop, {}).get(field)
+                if value is None:
+                    continue
+                day = date(**point["civilStartTime"]["date"])
+                db.execute("INSERT OR REPLACE INTO api_daily_rollups VALUES (?,?,?,?,?,?)",
+                           (name, day.isoformat(), field, float(value), dest.name, page.fetched_at_utc))
+
+
 def register(subparsers, token_provider_factory):
     parser = subparsers.add_parser("sync")
     parser.add_argument("--types", type=lambda s: [v.strip() for v in s.split(",")],
                         default=fetch.DEFAULT_TYPES)
     parser.add_argument("--initial-days", type=int, default=30)
     parser.add_argument("--tz")
+    parser.add_argument("--no-rollup", action="store_true")
     parser.add_argument("--full", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
 
@@ -95,6 +132,18 @@ def register(subparsers, token_provider_factory):
                     with db:
                         _record(db, name, now, getattr(exc, "fetch_id", fetch_id), error=error)
                 print(f"{name} 失敗 {error}")
+        if not args.no_rollup:
+            for name in ROLLUPS:
+                if name not in args.types:
+                    continue
+                try:
+                    start, end = _window("daily", history.get(name), now, zone, args.initial_days)
+                    if args.dry_run:
+                        print(name, "dailyRollUp", start.date(), end.date())
+                    else:
+                        _rollup(client, paths, db, name, start.date(), end.date())
+                except Exception as exc:
+                    print(f"警告 {name} 日別集計の取得失敗 {fetch._error(exc)}")
         return int(failed)
 
     parser.set_defaults(handler=run)

@@ -16,6 +16,16 @@ primary keys below).
 SCHEMA_VERSION = 2
 
 DDL = """
+CREATE TABLE IF NOT EXISTS api_daily_rollups (
+    data_type TEXT NOT NULL,
+    date TEXT NOT NULL,
+    field TEXT NOT NULL,
+    value REAL NOT NULL,
+    fetch_id TEXT NOT NULL,
+    fetched_at_utc TEXT NOT NULL,
+    PRIMARY KEY (data_type, date, field)
+);
+
 CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
     value TEXT
