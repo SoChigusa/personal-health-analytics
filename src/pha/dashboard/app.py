@@ -11,7 +11,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from pha import baseline, events, plot, recovery, sleep_score
+from pha import baseline, events, fmt, plot, recovery, sleep_score
 from pha.config import get_paths
 from pha.dashboard import recovery_view as rv
 from pha.dashboard import sleep_view as sv
@@ -42,10 +42,10 @@ COLUMNS = {
     "diff_pct": "差（%）",
     "status": "照合結果",
     "missing_types": "欠測項目",
-    "main_sleep_minutes": "主睡眠（分）",
+    "main_sleep_minutes": "主睡眠",
     "start_local": "開始（現地）",
     "end_local": "終了（現地）",
-    "minutes": "長さ（分）",
+    "minutes": "長さ",
 }
 
 
@@ -67,8 +67,10 @@ def metadata(key):
             ("sessions", "end_utc", "end_offset"),
         ]:
             dates.append(
-                db.execute(f"""SELECT max(date({instant}, trim({offset}, 's') || ' seconds'))
-                                        FROM {table}""").fetchone()[0]
+                db.execute(
+                    f"""SELECT max(date({instant}, trim({offset}, 's') || ' seconds'))
+                                        FROM {table}"""
+                ).fetchone()[0]
             )
     latest = max(
         filter(None, dates), default=datetime.now().astimezone().date().isoformat()
@@ -132,6 +134,9 @@ def display(df):
             last_status=df.last_status.replace({"success": "成功", "failed": "失敗"}),
             last_error=df.last_error.fillna(""),
         )
+    for key in ("main_sleep_minutes", "minutes"):
+        if key in df:
+            df = df.assign(**{key: df[key].map(fmt.duration)})
     return df.replace(
         {
             "data_type": NAMES,
@@ -154,17 +159,32 @@ def overview(key, start, end):
         "start": "開始日",
         "end": "終了日",
         "days": "日数",
-        "median_wear_hours": "装着時間の中央値（時間）",
+        "median_wear_hours": "装着時間の中央値",
         "gaps": "欠落区間数",
         "mismatches": "差あり（件）",
         "db_missing": "保存値なし（件）",
         "api_missing": "日別集計なし（件）",
     }
-    table([{titles.get(k, k): v for k, v in summary.items()}])
+    table(
+        [
+            {
+                titles.get(k, k): (
+                    fmt.amount(v, "時間") if k == "median_wear_hours" else v
+                )
+                for k, v in summary.items()
+            }
+        ]
+    )
     wear = selected(wear)
     chart(
         go.Figure(
-            go.Bar(x=wear.date, y=wear.wear_hours, name="装着時間")
+            go.Bar(
+                x=wear.date,
+                y=wear.wear_hours,
+                customdata=wear.wear_hours.map(lambda v: fmt.amount(v, "時間")),
+                hovertemplate="%{x} %{customdata}<extra></extra>",
+                name="装着時間",
+            )
         ).update_layout(title="日別の装着時間", yaxis_title="時間")
     )
     st.caption(WEAR_NOTE)
@@ -231,7 +251,7 @@ def sleep_summary(history, start, sri):
     for col, (key, label) in zip(st.columns(5), fields.items()):
         value = df.at[day, key]
         previous = df[key].get(day - timedelta(days=1), float("nan"))
-        col.metric(label, sv.number(value), sv.number(value - previous, True) or None)
+        col.metric(label, sv.score(value), sv.score(value - previous, True) or None)
     df = df.loc[str(start) :]
     show_chart(sv.score_chart(df), "総合スコアを計算できる夜がありません。")
     st.subheader("睡眠指標の推移")
@@ -293,7 +313,7 @@ def scoring_method():
                 {
                     "指標": names[k],
                     "測定値 → 得点": "　".join(
-                        f"{x}{unit} → {y}点" for x, y in zip(*curve)
+                        f"{fmt.amount(x, unit)} → {y}点" for x, y in zip(*curve)
                     ),
                 }
             )
@@ -334,7 +354,7 @@ def recovery_summary(history, start):
     for col, (key, label) in zip(st.columns(6), rv.FIELDS.items()):
         previous = history[key].get(day - timedelta(days=1), float("nan"))
         col.metric(
-            label, sv.number(row[key]), sv.number(row[key] - previous, True) or None
+            label, sv.score(row[key]), sv.score(row[key] - previous, True) or None
         )
     if row.days_needed:
         st.info(rv.learning(row.days_needed))
@@ -471,7 +491,7 @@ def records(key):
         col.write(label)
     for r in rows.iloc[::-1].itertuples():
         cols = st.columns(widths)
-        amount = "—" if pd.isna(r.amount) else f"{r.amount:g} {r.unit}"
+        amount = fmt.amount(r.amount, r.unit)
         for col, value in zip(
             cols, [r.date, r.time or "—", kind_name(r.kind), amount, r.note or "—"]
         ):
@@ -494,7 +514,9 @@ def measurement_history(key):
 @st.cache_data(max_entries=4)
 def analysis_data(key, excluded):
     with connect(key) as db:
-        return correlate.analysis_table(db, exclude_kinds=excluded, history=measurement_history(key[:-1]))
+        return correlate.analysis_table(
+            db, exclude_kinds=excluded, history=measurement_history(key[:-1])
+        )
 
 
 @st.cache_data(max_entries=6)
@@ -510,7 +532,9 @@ def analysis(key, start, end):
         "観察データの相関で、因果関係を示すものではありません。移動・体調・曜日などの影響が混ざることがあります。"
     )
     excluded = st.multiselect(
-        "除外するイベントの種類", list(events.KINDS), format_func=kind_name,
+        "除外するイベントの種類",
+        list(events.KINDS),
+        format_func=kind_name,
         placeholder="除外なし",
     )
     st.caption("選んだイベントの当日と翌日、装着が20時間未満の日、短い夜を除きます。")
@@ -547,9 +571,9 @@ def analysis(key, start, end):
     show_chart(av.distribution(df, kind, outcome), "比較できる日がありません。")
     if result["status"] == "ok":
         unit = features.FEATURE_UNITS[outcome]
-        ci = av.interval(result["ci_low"], result["ci_high"])
+        ci = av.difference_interval(result, unit)
         st.write(
-            f"中央値の差（記録あり − なし） {result['difference']:+.2f} {unit}（95%区間 {ci} {unit}）"
+            f"中央値の差（記録あり − なし） {fmt.amount(result['difference'], unit, True)}（95%区間 {ci}）"
         )
     else:
         st.info(
@@ -596,7 +620,9 @@ def suggestion_context(key, day):
 def suggestions(key, day):
     st.subheader("提案")
     if st.button("提案を更新"):
-        save_change(key[0], suggest.generate, day, suggestion_context(key, day) if day else None)
+        save_change(
+            key[0], suggest.generate, day, suggestion_context(key, day) if day else None
+        )
     with connect(key) as db:
         rows = suggest.list_suggestions(db)
     for status in ("new", "accepted", "done", "dismissed"):
@@ -665,7 +691,9 @@ def experiments(key):
             actions.append(("振り返る", review))
             for col, (label, action) in zip(st.columns(len(actions)), actions):
                 if col.button(label, key=f"trial_{ident}_{label}"):
-                    save_change(key[0], action, ident, *([key] if action is review else []))
+                    save_change(
+                        key[0], action, ident, *([key] if action is review else [])
+                    )
             current = st.session_state.get("trial_review")
             if current and current[0] == ident and current[3] == key:
                 _, result, figure, _ = current
@@ -736,7 +764,9 @@ def main():
         revision = db.execute("""
             SELECT count(*), max(fetch_id), max(ingested_at_utc) FROM ingested_fetches
         """).fetchone()
-        sync_revision = db.execute("SELECT * FROM sync_state ORDER BY data_type").fetchall()
+        sync_revision = db.execute(
+            "SELECT * FROM sync_state ORDER BY data_type"
+        ).fetchall()
         records_now = db.execute("SELECT * FROM events ORDER BY id").fetchall()
     key = (path, revision, sync_revision)
     event_key = (*key, hashlib.sha256(repr(records_now).encode()).hexdigest())
@@ -757,7 +787,17 @@ def main():
     start, end = dates
     sessions, stages, rows, daily = observations(key, start, end)
     a, b, c, recovery_tab, record_tab, analysis_tab, report_tab, d, e = st.tabs(
-        ["概要", "心拍数", "睡眠", "回復", "記録", "分析", "レポート", "活動", "日次指標"]
+        [
+            "概要",
+            "心拍数",
+            "睡眠",
+            "回復",
+            "記録",
+            "分析",
+            "レポート",
+            "活動",
+            "日次指標",
+        ]
     )
     with a:
         st.subheader("同期状態")
@@ -778,9 +818,6 @@ def main():
             st.dataframe(
                 display(gaps[["start_local", "end_local", "minutes"]]),
                 hide_index=True,
-                column_config={
-                    COLUMNS["minutes"]: st.column_config.NumberColumn(format="%.1f")
-                },
             )
     with c:
         sleep(sessions, stages, *sleep_data(key, start, end), start)

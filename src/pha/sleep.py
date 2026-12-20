@@ -10,7 +10,10 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from . import ingest, wear as wearing
+from pha import fmt
+
+from . import ingest
+from . import wear as wearing
 from .config import get_paths
 from .sleep_score import score_nights
 
@@ -385,7 +388,13 @@ def register(subparsers):
             "regularity_score",
             "flags",
         ]
-        print(result[cols].to_string(index=False, float_format=lambda x: f"{x:.1f}"))
+        table = result[cols].copy()
+        for key in cols:
+            if key.endswith("_min"):
+                table[key] = table[key].map(lambda v: fmt.duration(v, missing="NaN"))
+            elif key.endswith("score"):
+                table[key] = table[key].map(lambda v: fmt.integer(v, missing="NaN"))
+        print(table.to_string(index=False, float_format=lambda x: f"{x:.1f}"))
         print(f"SRI (7日間): {sri:.1f}")
         if args.csv:
             result.to_csv(args.csv, index=False)

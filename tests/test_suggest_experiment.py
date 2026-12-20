@@ -39,7 +39,7 @@ def test_rules(db, monkeypatch):
     table["recovery_score"] = 49
     rows = suggest.generate(db, DAY)
     evidence = {r["rule_id"]: json.loads(r["evidence_json"])["根拠"] for r in rows}
-    assert "標準偏差 64分" in evidence["bedtime_irregular"]
+    assert "標準偏差 1時間4分" in evidence["bedtime_irregular"]
     assert {r["rule_id"] for r in rows} == {
         "sleep_short", "bedtime_irregular", "recovery_low_streak",
         "late_exercise", "candidate_followup"}

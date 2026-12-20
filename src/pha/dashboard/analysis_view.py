@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 
-from pha import anomaly, correlate
+from pha import anomaly, correlate, features, fmt
 
 STATUS = {
     "candidate": "🔎 傾向の候補（要検証）",
@@ -72,6 +72,32 @@ def pairs(df, x, y, lag):
     return points[np.isfinite(points[["x", "y"]].astype(float)).all(axis=1)]
 
 
+def difference_interval(result, unit):
+    if pd.isna(result["ci_low"]):
+        return "—"
+    return " 〜 ".join(fmt.amount(result[k], unit, True) for k in ("ci_low", "ci_high"))
+
+
+HOUR_AXIS = {"tst_min", "exercise_min", "azm", "hr_zone_moderate_min", "hr_zone_vigorous_min"}
+
+
+def scale(key):
+    return 60 if key in HOUR_AXIS else 1
+
+
+def axis(key):
+    label = correlate.LABELS[key]
+    return label.replace("（分）", "（時間）") if scale(key) == 60 else label
+
+
+def measurement(key, value):
+    if pd.isna(value):
+        return "—"
+    if key.endswith("_clock_min"):
+        return str(value)
+    return fmt.amount(value, features.FEATURE_UNITS.get(key, ""))
+
+
 def scatter(df, x, y, lag):
     points = pairs(df, x, y, lag)
     if points.empty:
@@ -79,8 +105,12 @@ def scatter(df, x, y, lag):
     fig = go.Figure()
     for excluded, group in points.groupby("excluded"):
         fig.add_scatter(
-            x=group.x,
-            y=group.y,
+            x=group.x / scale(x),
+            y=group.y / scale(y),
+            customdata=[
+                f"{measurement(x, a)} → {measurement(y, b)}"
+                for a, b in zip(group.x, group.y)
+            ],
             mode="markers",
             name="除外" if excluded else "対象",
             marker={
@@ -89,13 +119,13 @@ def scatter(df, x, y, lag):
                 "size": 9,
             },
             text=group.index.strftime("%Y-%m-%d"),
-            hovertemplate="%{text}<br>%{x} → %{y}",
+            hovertemplate="%{text}<br>%{customdata}",
         )
-    label = correlate.LABELS[x]
+    label = axis(x)
     if x == "caffeine_last_clock_min":
         label += "（午前0時からの分）"
     return fig.update_layout(
-        xaxis_title=f"{label}（D）", yaxis_title=f"{correlate.LABELS[y]}（D+{lag}日）"
+        xaxis_title=f"{label}（D）", yaxis_title=f"{axis(y)}（D+{lag}日）"
     )
 
 
@@ -137,5 +167,11 @@ def distribution(df, kind, outcome):
     fig = go.Figure()
     for recorded, group in valid.groupby(valid.x.gt(0)):
         label = "あり" if recorded else "なし"
-        fig.add_box(y=group.y, name=f"{label}（{len(group)}日）", boxpoints="all")
-    return fig.update_layout(yaxis_title="翌日の" + correlate.LABELS[outcome])
+        fig.add_box(
+            y=group.y / scale(outcome),
+            customdata=[measurement(outcome, v) for v in group.y],
+            hovertemplate="%{customdata}",
+            name=f"{label}（{len(group)}日）",
+            boxpoints="all",
+        )
+    return fig.update_layout(yaxis_title="翌日の" + axis(outcome))

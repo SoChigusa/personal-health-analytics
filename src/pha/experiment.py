@@ -6,6 +6,8 @@ from datetime import UTC, date, datetime, timedelta
 
 import pandas as pd
 
+from pha import fmt
+
 from . import correlate, events, features, ingest
 from .config import get_paths
 from .resources import local_zone
@@ -101,8 +103,9 @@ def _show(r):
           "直前", r["baseline"]["n"], "日、実験", r["experiment"]["n"],
           "日、除外", r["excluded"], "日")
     if r["status"] == "ok":
-        print(f'中央値の差 {r["difference"]:.3g}、95%区間 [{r["ci_low"]:.3g}, '
-              f'{r["ci_high"]:.3g}]、p値 {r["p"]:.3g}')
+        unit = features.FEATURE_UNITS[r["outcome"]]
+        diff, low, high = [fmt.amount(r[k], unit, True) for k in ("difference", "ci_low", "ci_high")]
+        print(f'中央値の差 {diff}、95%区間 [{low}, {high}]、p値 {r["p"]:.3g}')
     print(r["interpretation"])
     for e in r["events"]:
         print(e["date"], events.KINDS[e["kind"]].name, e["note"] or "")

@@ -6,7 +6,10 @@ import pandas as pd
 import plotly.graph_objects as go
 from plotly.offline import get_plotlyjs
 
-from . import ingest, wear as wearing
+from pha import fmt
+
+from . import ingest
+from . import wear as wearing
 from .config import get_paths
 from .labels import HR, NAMES, TEMP, WEAR_NOTE
 from .sync import ROLLUPS
@@ -156,7 +159,7 @@ def _figures(presence, wear, missing, checks):
                                 z=counts.values.tolist(), colorscale="Blues", hoverongaps=False,
                                 colorbar_title="件"))
     heat.update_layout(title="データ点数（灰色は記録なし）", plot_bgcolor="#bcbcbc")
-    bars = go.Figure(go.Bar(x=wear.date, y=wear.wear_hours))
+    bars = go.Figure(go.Bar(x=wear.date, y=wear.wear_hours, customdata=wear.wear_minutes.map(fmt.duration), hovertemplate="%{x} %{customdata}<extra></extra>"))
     bars.update_layout(title=f"{WEAR}<br><sup>{WEAR_NOTE}</sup>", yaxis_title="時間")
     timeline = go.Figure()
     starts, widths, days = [], [], []
@@ -172,7 +175,8 @@ def _figures(presence, wear, missing, checks):
             days.append(str(cursor.date()))
             cursor = stop
     timeline.add_bar(base=starts, x=widths, y=days, orientation="h", marker_color="#b54128",
-                     hovertemplate="%{y} 開始 %{base:.2f} 時、長さ %{x:.2f} 時間<extra></extra>")
+                     customdata=[fmt.duration(w * 60) for w in widths],
+                     hovertemplate="%{y} 開始 %{base:.2f} 時、長さ %{customdata}<extra></extra>")
     timeline.update_layout(title="心拍数の記録間隔が15分を超えた区間（開始地点の現地時刻）",
                            xaxis=dict(range=[0,24], dtick=2, title="時"),
                            yaxis=dict(type="category", categoryorder="array",
@@ -195,7 +199,7 @@ def _run(args):
         notes = _notes(conn, tables[0])
     stats = _summary(*tables)
     median = stats["median_wear_hours"]
-    hours = "不明" if median is None else f"{median:.2f}時間"
+    hours = "不明" if median is None else fmt.duration(median * 60)
     message = (f"{stats['start'] or '記録なし'} 〜 {stats['end'] or ''}（{stats['days']}日） "
                f"{WEAR}の中央値 {hours}、15分超の間隔 {stats['gaps']}件、"
                f"差あり {stats['mismatches']}件、DB なし {stats['db_missing']}件、"
@@ -214,13 +218,17 @@ def _run(args):
                 "日次指標の欠測と主睡眠（終了日で集計）。欠測だけでは取得失敗と判断できません。"]
     labels = dict(date="日付", data_type="種別", db_value="DB", api_value="API", diff="差",
                   diff_pct="差（%）", status="判定", missing_types="欠測項目",
-                  main_sleep_minutes="主睡眠（分）", wear_hours="時間", wear_minutes="分",
+                  main_sleep_minutes="主睡眠", wear_hours="時間", wear_minutes="装着時間",
                   first_local="最初（現地）", last_local="最後（現地）", n_samples="件数",
-                  start_local="開始（現地）", end_local="終了（現地）", minutes="間隔（分）",
+                  start_local="開始（現地）", end_local="終了（現地）", minutes="間隔",
                   start_utc="開始（UTC）", end_utc="終了（UTC）")
     for heading, frame in zip(headings, (tables[0].reset_index(), *tables[1:], notes)):
         if "data_type" in frame:
             frame = frame.assign(data_type=frame.data_type.map(NAMES))
+        frame = frame.drop(columns=["wear_hours"], errors="ignore")
+        for key in ("wear_minutes", "minutes", "main_sleep_minutes"):
+            if key in frame:
+                frame[key] = frame[key].map(fmt.duration)
         html.append(f"<h2>{heading}</h2>")
         html.append(frame.rename(columns={**NAMES, **labels}).to_html(index=False, na_rep="—"))
     index = dest / "index.html"

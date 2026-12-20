@@ -30,7 +30,10 @@ def test_sleep_figures(tmp_path):
         assert sum(b.y[i] for b in bars if pd.notna(b.y[i])) == pytest.approx(score)
     fig = view.trends(df, {"tst_min": "睡眠時間"}, "分", "睡眠時間", deltas=True)
     assert fig.data[0].text[0] == ""
-    assert "+0.0分" in fig.data[0].text[-1]
+    assert fig.layout.yaxis.title.text == "時間"
+    assert fig.data[0].y[-1] == 7
+    assert fig.data[0].customdata[-1] == "7時間"
+    assert "0分" in fig.data[0].text[-1]
 
     df.at[df.index[-1], "utc_offset_changed"] = True
     df.at[df.index[-1], "flags"] = ["tz_change", "short_night", "unknown"]

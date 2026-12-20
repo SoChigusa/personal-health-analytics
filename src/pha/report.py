@@ -10,6 +10,8 @@ from pathlib import Path
 
 import pandas as pd
 
+from pha import fmt
+
 from . import (
     anomaly,
     baseline,
@@ -20,9 +22,9 @@ from . import (
     resources,
     sleep,
     sleep_score,
+    wear,
 )
 from .config import get_paths
-from . import wear
 from .ingest import connect
 
 DAY = pd.Timedelta(days=1)
@@ -94,7 +96,7 @@ def _base(conn, nights, requested):
 
 
 def _anomalies(frame, start, end):
-    rows = anomaly.detect(frame)
+    rows = anomaly.detect(frame, export=True)
     return [
         r
         for r in rows.to_dict("records")
@@ -277,7 +279,7 @@ def weekly_summary(conn, end=None) -> dict:
 
 
 def _fmt(k, value, delta=False):
-    if value is None:
+    if pd.isna(value):
         return "—"
     if k in (BED, WAKE, LAST):
         if not delta:
@@ -287,10 +289,9 @@ def _fmt(k, value, delta=False):
         unit = UNIT[k]
     if delta and unit == "%":
         unit = "ポイント"
-    precision = 0 if unit in ("分", "歩", "kcal") else 1
-    if k == "tst_min" and not delta:
-        h, m = divmod(round(value), 60)
-        return f"{h}時間{m}分"
+    if unit in ("分", "時間", "点"):
+        return fmt.amount(value, unit, delta)
+    precision = 0 if unit in ("歩", "kcal") else 1
     sign = "+" if delta else ""
     return f"{value:{sign}.{precision}f}{unit}"
 
@@ -319,7 +320,7 @@ def _table(lines, headers, rows):
 def _daily(lines, s):
     lines.append("## 前夜の睡眠と回復・前日の活動")
     lines.append(
-        "普段の基準は睡眠が起床日前14日、回復が前28日、活動が活動日前28日の中央値です。時刻差は分で示します。"
+        "普段の基準は睡眠が起床日前14日、回復が前28日、活動が活動日前28日の中央値です。"
     )
     rows = []
     for section in ("sleep", "recovery", "activity"):
@@ -359,10 +360,23 @@ def _daily(lines, s):
         )
     elif r["status"] == "partial":
         lines.append("- 回復の評価に使える指標は一部のみです。")
-    lines.extend("- " + m["text"] for m in s["highlights"])
-    lines.extend("- " + note for note in r["notes"])
+    remaining = {m["metric"]: m for m in s["highlights"]}
+    for note in r["notes"]:
+        scores = []
+        for key in list(remaining):
+            name = "皮膚温" if key == "temp" else LABEL[key]
+            if name in note:
+                label = name + " " if "ともに" in note else ""
+                scores.append(f"{label}z {remaining.pop(key)['z']:+.1f}")
+        lines.append("- " + note + ("（" + "、".join(scores) + "）" if scores else ""))
+    lines.extend("- " + m["text"] for m in remaining.values())
+    if s["events"]:
+        lines.extend(["", "### 前日と当日の生活習慣の記録", ""])
     for e in s["events"]:
-        lines.append(f"- {e['date']} {e['time'] or ''} {events.KINDS[e['kind']].name}")
+        parts = [e["date"][5:].replace("-", "/"), e["time"], events.KINDS[e["kind"]].name]
+        if e["amount"] is not None:
+            parts.append(fmt.amount(e["amount"], e["unit"]))
+        lines.append("- " + " ".join(filter(None, parts)))
 
 
 def _weekly(lines, s):
@@ -392,15 +406,11 @@ def _weekly(lines, s):
     for key, title in (("best_day", "最高"), ("worst_day", "最低")):
         if item := s[key]:
             lines.append(
-                f"- 回復スコア{title}　{item['date']}（{item['score']:.1f}点）"
+                f"- 回復スコア{title}　{item['date']}（{fmt.integer(item['score'])}点）"
             )
-    lines.append(
-        "イベント記録　"
-        + (
-            "、".join(f"{events.KINDS[k].name} {n}件" for k, n in s["events"].items())
-            or "なし"
-        )
-    )
+    if s["events"]:
+        lines.extend(["", "### 今週の生活習慣の記録", ""])
+        lines.extend(f"- {events.KINDS[k].name} {n}件" for k, n in s["events"].items())
     lines.extend(["", "## 傾向の候補（全期間）"])
     for pair in s["correlations"]:
         lines.append(
@@ -451,7 +461,7 @@ def render_markdown(summary, kind="daily") -> str:
         period = a["start_date"]
         if period != a["end_date"]:
             period += "～" + a["end_date"]
-        lines.append(f"- {period}　{a['message']}")
+        lines.append(f"- {period}　{anomaly.display_message(a['message'])}")
     if not s["anomalies"]:
         lines.append("集計できた範囲で目立つ逸脱はありません。")
     q = s["data_quality"]
@@ -527,7 +537,7 @@ def render_html(markdown) -> str:
                 "li"
                 if tag
                 else (
-                    "h2"
+                    "h3" if line.startswith("### ") else "h2"
                     if line.startswith("## ")
                     else "h1" if line.startswith("# ") else "p"
                 )

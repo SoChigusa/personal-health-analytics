@@ -7,8 +7,14 @@ from urllib.parse import urlsplit
 import pandas as pd
 import plotly.graph_objects as go
 
-from pha import events, features
-from pha.dashboard.analysis_view import interval, pairs
+from pha import events, features, fmt
+from pha.dashboard.analysis_view import (
+    axis,
+    difference_interval,
+    measurement,
+    pairs,
+    scale,
+)
 
 PERIODS = {"baseline": "直前", "experiment": "実験"}
 
@@ -32,12 +38,16 @@ def number(value):
 
 def statistics(result):
     rows = []
+    outcome = result["outcome"]
+    unit = features.FEATURE_UNITS[outcome]
     for key, label in PERIODS.items():
         group = result[key]
-        rows.append(f"{label}の中央値 {number(group['median'])}（{group['n']}日）")
-    ci = interval(result["ci_low"], result["ci_high"])
+        rows.append(
+            f"{label}の中央値 {measurement(outcome, group['median'])}（{group['n']}日）"
+        )
+    ci = difference_interval(result, unit)
     rows.append(
-        f"差（実験 − 直前） {number(result['difference'])}　95%区間 {ci}　p 値 {number(result['p'])}"
+        f"差（実験 − 直前） {fmt.amount(result['difference'], unit, True)}　95%区間 {ci}　p 値 {number(result['p'])}"
     )
     return "　".join(rows)
 
@@ -48,7 +58,7 @@ def event_rows(result):
             "日付": e["date"],
             "時刻": e["time"] or "—",
             "種類": events.KINDS[e["kind"]].name,
-            "量": "—" if pd.isna(e["amount"]) else f"{e['amount']:g} {e['unit']}",
+            "量": fmt.amount(e["amount"], e["unit"]),
             "メモ": e["note"] or "",
         }
         for e in result["events"]
@@ -73,7 +83,9 @@ def trial_chart(history, result):
         color = ("#2874A6", "#CC5500")[i]
         fig.add_scatter(
             x=group.index,
-            y=group.y,
+            y=group.y / scale(outcome),
+            customdata=[measurement(outcome, v) for v in group.y],
+            hovertemplate="%{x} %{customdata}",
             mode="markers",
             name=label,
             marker={"color": color, "size": 8},
@@ -83,7 +95,8 @@ def trial_chart(history, result):
             half = pd.Timedelta(hours=12)
             fig.add_scatter(
                 x=[group.index.min() - half, group.index.max() + half],
-                y=[median, median],
+                y=[median / scale(outcome)] * 2,
+                hovertemplate=measurement(outcome, median),
                 mode="lines",
                 line={"color": color},
                 name=label + "の中央値",
@@ -92,5 +105,5 @@ def trial_chart(history, result):
         height=285,
         margin={"t": 10, "b": 40},
         xaxis_title=f"実施日（{lag}日後の値）",
-        yaxis_title=features.FEATURE_LABELS[outcome],
+        yaxis_title=axis(outcome),
     )

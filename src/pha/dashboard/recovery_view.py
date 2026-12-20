@@ -7,7 +7,7 @@ import pandas as pd
 import plotly.graph_objects as go
 
 from pha import baseline, recovery, sleep
-from pha.dashboard.sleep_view import COLORS, number
+from pha.dashboard.sleep_view import COLORS, score
 
 PARTS = dict(
     hrv="心拍変動", rhr="安静時心拍数", sleep="睡眠", rr="呼吸数", temp="皮膚温"
@@ -71,7 +71,7 @@ def score_chart(df):
                 y=points,
                 name=label,
                 marker_color=color,
-                hovertemplate="%{y:.1f}点",
+                hovertemplate="%{y:.0f}点",
             )
     details = df.apply(status, axis=1).str.replace("、", "<br>")
     if scored.any():
@@ -82,7 +82,7 @@ def score_chart(df):
             mode="lines+markers",
             line_color="#333333",
             text=details,
-            hovertemplate="%{y:.1f}点<br>%{text}",
+            hovertemplate="%{y:.0f}点<br>%{text}",
         )
     if (~scored).any():
         # Place status symbols above the score scale, including on learning-only days.
@@ -130,11 +130,15 @@ def metric_chart(df, key):
         hovertemplate="%{y:.2f}" + metric.unit,
     )
     text = [
-        "基準を学習中"
-        if n < baseline.MIN_DAYS
-        else "算出不可"
-        if pd.isna(z)
-        else f"基準との差 {delta:+.2f}{unit}<br>普段からの離れ具合 {z:+.2f}"
+        (
+            "基準を学習中"
+            if n < baseline.MIN_DAYS
+            else (
+                "算出不可"
+                if pd.isna(z)
+                else f"基準との差 {delta:+.2f}{unit}<br>普段からの離れ具合 {z:+.2f}"
+            )
+        )
         for n, delta, z in zip(df[key + "_n"], df[key + "_deviation"], df[key + "_z"])
     ]
     fig.add_scatter(
@@ -175,7 +179,7 @@ def daily_table(df):
     return pd.DataFrame(
         {
             "日付": df.index.strftime("%Y-%m-%d"),
-            **{label: df[key].map(number) for key, label in FIELDS.items()},
+            **{label: df[key].map(score) for key, label in FIELDS.items()},
             "注意": df.apply(status, axis=1),
         }
     ).iloc[::-1]

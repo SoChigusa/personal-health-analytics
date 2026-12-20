@@ -166,7 +166,7 @@ def test_single_night_with_history(app):
     assert not at.exception
     metrics = {m.label: m for m in at.metric}
     assert metrics["総合スコア"].value
-    assert metrics["睡眠時間"].delta == "+0.0"
+    assert metrics["睡眠時間"].delta == "0"
     assert metrics["規則性"].value
     assert metrics["睡眠構成"].value == ""
     assert at.tabs[2].expander[-1].label == "スコアの計算方法"
@@ -192,7 +192,7 @@ def test_record_flow(app, monkeypatch):
     assert not at.exception
     assert daily.call_count == 2
     assert overview.call_count == 1
-    assert "55 mg" in [t.value for t in at.tabs[4].text]
+    assert "55mg" in [t.value for t in at.tabs[4].text]
     assert at.tabs[4].button[-1].disabled
     at.tabs[4].checkbox[0].check().run()
     at.tabs[4].button[-1].click().run()

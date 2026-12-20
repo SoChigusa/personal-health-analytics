@@ -7,6 +7,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from pha import fmt
+
 from . import ingest, sleep, sleep_score
 from .baseline import DISPLAY, METRICS, MIN_DAYS, baselines, load_daily
 from .config import get_paths
@@ -82,6 +84,9 @@ def _show(df):
         return
     cols = ["date", "score", *(key + "_score" for key in WEIGHTS), *DISPLAY]
     table = df[cols].copy()
+    for key in cols:
+        if key.endswith("score"):
+            table[key] = table[key].map(fmt.integer)
     table.columns = [
         "日付", "回復", "心拍変動", "安静時心拍数", "睡眠", "呼吸数", "皮膚温",
         "ノンレム心拍数(拍/分)", "酸素飽和度(%)", "Google基準温(℃)",
