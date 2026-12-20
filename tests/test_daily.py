@@ -1,0 +1,118 @@
+import argparse
+from datetime import UTC, datetime
+import json
+from unittest.mock import Mock
+
+import pytest
+
+from pha import daily, demo
+from pha.schema import DB_FILENAME
+
+
+def run(*options):
+    parser = argparse.ArgumentParser()
+    daily.register(parser.add_subparsers())
+    args = parser.parse_args(["daily", *options])
+    return args.handler(args)
+
+
+@pytest.fixture
+def setup(tmp_path, monkeypatch):
+    monkeypatch.setenv("PHA_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("PHA_OUTPUT_DIR", str(tmp_path / "output"))
+    monkeypatch.delenv("PHA_NOTIFY", raising=False)
+    monkeypatch.setattr(daily.resources, "local_zone", lambda: UTC)
+    monkeypatch.setattr(daily, "datetime", Mock(now=lambda zone: datetime(2026, 1, 5, tzinfo=zone)))
+    sync = Mock(return_value=0)
+    send = Mock(return_value="sent")
+    monkeypatch.setattr(daily.sync, "run_sync", sync)
+    monkeypatch.setattr(daily.notify, "send", send)
+    return daily.get_paths(), sync, send
+
+
+def test_dry(setup, tmp_path):
+    paths, sync, send = setup
+    assert run("--dry-run") == 0
+    assert not list(tmp_path.iterdir())
+    sync.assert_not_called()
+    send.assert_not_called()
+
+
+def test_monday_and_repeat(setup):
+    paths, sync, send = setup
+    demo.make_demo_db(paths.db_dir / DB_FILENAME, days=15)
+    assert run() == 0
+    sync.assert_called_once()
+    send.assert_called_once()
+    target = send.call_args.kwargs["open_path"]
+    assert target.exists() and target.with_suffix(".md").exists()
+    state = json.loads((paths.data_dir / "state/daily.json").read_text())
+    assert state["stages"].pop("notify") == "sent"
+    assert set(state["stages"].values()) == {"success"}
+    assert state["last_notified_date"] == target.stem.removeprefix("daily-")
+    assert list(target.parent.glob("weekly-*.html"))
+    daily.datetime.now = lambda zone: datetime(2026, 1, 6, tzinfo=zone)
+    assert run("--no-sync") == 0
+    assert "週次レポート 省略" in (paths.data_dir / "logs/daily-20260106.log").read_text()
+    send.assert_called_once()
+    sync.assert_called_once()
+
+
+@pytest.mark.parametrize("error,code", [(daily.auth.AuthError("再ログイン"), 2),
+                                        (ConnectionError("secret"), 1)])
+def test_error(setup, error, code):
+    paths, sync, send = setup
+    demo.make_demo_db(paths.db_dir / DB_FILENAME)
+    sync.side_effect = error
+    assert run("--weekly", "never") == code
+    assert send.call_args.kwargs["open_path"].exists()
+    assert (daily.LOGIN in send.call_args.args[1]) == (code == 2)
+    assert "secret" not in (paths.data_dir / "logs/daily-20260105.log").read_text()
+    if code == 2:
+        assert run("--weekly", "never") == 2
+        assert send.call_count == 2 and send.call_args.args[1] == daily.LOGIN
+
+
+def test_message():
+    event = dict(values={"hrv": {"z": -3}}, message="診断・病気・感染・治療")
+    summary = dict(sleep=dict(score=77), recovery=dict(score=None), anomalies=[event])
+    assert daily._message(summary, 1) == "睡眠 77点。普段より：心拍変動が低め。新しい提案 1件"
+
+
+def test_sync_callback(tmp_path, monkeypatch):
+    from pha.config import Paths
+
+    paths = Paths(tmp_path / "data", tmp_path / "output")
+    monkeypatch.setattr(daily.fetch, "DEFAULT_TYPES", ["sleep"])
+    fetch = Mock(side_effect=daily.auth.AuthError("認可が無効です。再ログイン"))
+    monkeypatch.setattr(daily.fetch, "fetch_range", fetch)
+    assert daily._sync(paths, UTC) == "auth_error"
+    fetch.assert_called_once()
+    fetch.side_effect = daily.auth.AuthError("トークンの取得に失敗しました。")
+    assert daily._sync(paths, UTC) == "failed"
+
+
+@pytest.mark.parametrize("status,code,label", [
+    ("failed", 1, "失敗"),
+    ("unavailable", 0, "利用不可（通知の手段が見つかりません）"),
+    ("disabled", 0, "無効（PHA_NOTIFY=0）"),
+])
+def test_retry_notification(setup, monkeypatch, capsys, status, code, label):
+    paths, sync, send = setup
+    demo.make_demo_db(paths.db_dir / DB_FILENAME)
+    send.return_value = status
+    if status == "disabled":
+        monkeypatch.setenv("PHA_NOTIFY", "0")
+    assert run("--weekly", "never") == code
+    assert f"通知 {label}" in capsys.readouterr().out.splitlines()
+    state = json.loads((paths.data_dir / "state/daily.json").read_text())
+    assert state["last_notified_date"] is None
+    assert state["stages"]["notify"] == status
+    if status == "disabled":
+        send.assert_not_called()
+        monkeypatch.delenv("PHA_NOTIFY")
+    send.reset_mock()
+    send.return_value = "sent"
+    assert run("--weekly", "never") == 0
+    assert run("--no-notify", "--weekly", "never") == 0
+    send.assert_called_once()

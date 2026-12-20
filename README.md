@@ -6,6 +6,8 @@ Google Fitbit Air などの Fitbit 機器から同期した自分の健康デー
 
 用途は自己観察と生活習慣の振り返りです。診断や治療の判断には使用しないでください。
 
+[毎朝の定期実行と通知](docs/scheduling.md)を設定すると、同期からレポートの作成までを自動化できます。
+
 ## 2. 必要なもの
 
 - Python 3.11 以上とブラウザ
@@ -302,51 +304,30 @@ pha demo
 
 7日分の合成データとグラフを毎回新しい `output/demo/run-*/` 以下に作成します。実データ用のデータベースとは別に保存されます。端末に表示されたパスをブラウザで開いてください。
 
-### 6時間ごとに差分同期する
+### 毎朝自動で同期してレポートを作る
 
-まず手動でサインインして `pha sync` の成功を確認します。以下は編集可能インストールの例です。`<ユーザー名>` を含むパスを自分の絶対パスに置き換え、サインインと同じユーザーで登録してください。仮想環境を有効にする操作は不要です。標準出力とエラー出力を `data/sync.log` に追記します。
+サインイン後に `pha sync` の成功を確認し、同じユーザーで毎朝7時30分の実行を登録します。
 
-#### macOS・Linux（cron）
-
-`crontab -e` を開き、該当する環境の1行だけを保存します。毎日0時、6時、12時、18時に実行します。
-
-macOS の例
-
-```cron
-0 0,6,12,18 * * * /Users/<ユーザー名>/personal-health-analytics/.venv/bin/pha sync >> /Users/<ユーザー名>/personal-health-analytics/data/sync.log 2>&1
+```sh
+pha schedule install --time 07:30
+pha schedule status
 ```
 
-Linux の例
+毎朝 `pha daily` が差分同期、日次レポートの作成、生活習慣の提案の更新を行い、新しい起床日の結果を通知します。既定では月曜日に週次レポートも作ります。macOS では必要に応じて `brew install terminal-notifier` で通知用のツールを追加できます。
 
-```cron
-0 0,6,12,18 * * * /home/<ユーザー名>/personal-health-analytics/.venv/bin/pha sync >> /home/<ユーザー名>/personal-health-analytics/data/sync.log 2>&1
-```
-
-#### Windows（タスク スケジューラ）
-
-次の内容を `C:\Users\<ユーザー名>\personal-health-analytics\data\sync.cmd` に保存します。
-
-```bat
-@echo off
-"C:\Users\<ユーザー名>\personal-health-analytics\.venv\Scripts\pha.exe" sync >> "C:\Users\<ユーザー名>\personal-health-analytics\data\sync.log" 2>&1
-exit /b %errorlevel%
-```
-
-PowerShell で登録し、初回の実行後にログと `pha status` を確認します。
-
-```powershell
-schtasks /Create /TN "PersonalHealthSync" /SC HOURLY /MO 6 /ST 00:00 /TR "C:\Users\<ユーザー名>\personal-health-analytics\data\sync.cmd"
-```
+以前の手順で6時間ごとの同期を登録した方は、二重実行を避けるため、cron の `pha sync` の行または Windows の `PersonalHealthSync` を削除してください。削除方法や通知の設定、実行結果の見方は[定期実行と通知](docs/scheduling.md)を参照してください。
 
 #### 更新トークンの失効
 
-第4節の「外部・テスト」の設定と4つのスコープでは、アクセストークンの更新に使う更新トークンは発行から **7日** で失効します。定期実行を続けるには、最長でも7日ごとに手動で `pha auth login` をやり直してください。失効後の更新で Google が `invalid_grant` を返すと、例えば次のように表示されます。
+第4節の「外部・テスト」の設定と4つのスコープでは、アクセストークンの更新に使う更新トークンは発行から **7日** で失効します。定期実行を続けるには、最長でも7日ごとに手動で `pha auth login` をやり直してください。失効後の更新で Google が `invalid_grant` を返すと、`pha sync` では例えば次のように表示されます。
 
 ```text
 heart-rate 失敗 認可が無効です。pha auth login で再ログインしてください。
 ```
 
 `pha sync` は残りの種別も処理し、1種別でも失敗すると終了コードは `1`、すべて成功すると `0` です。再サインイン後に `pha sync` を実行してください。テスト時の7日制限を避けるため公開ステータスを「本番」にする選択肢もあります。変更前に、利用条件やスコープに応じて Google の審査が必要か確認してください。
+
+`pha daily` は再ログインが必要だと判定するたびに、通知が有効ならその旨を通知し、終了コード `2` を返します。
 
 ## 7. データ品質の確認
 
@@ -389,6 +370,8 @@ heart-rate 失敗 認可が無効です。pha auth login で再ログインし�
 | `data/raw/_rollup/` | API の日別集計の原本と取得記録 |
 | `data/raw/_meta/` | 機器一覧の原本と取得記録。SQLite への取り込み対象外 |
 | `data/db/health.sqlite3` | 手元で解析するための SQLite データベース |
+| `data/state/daily.json`、`data/logs/` | `pha daily` の最新の実行記録とログ |
+| `output/reports/` | 日次・週次レポート |
 | `output/` | グラフの一覧と個別ページ、データ品質のレポート、合成データの実行結果 |
 
 ### SQLite のテーブル
@@ -409,7 +392,7 @@ heart-rate 失敗 認可が無効です。pha auth login で再ログインし�
 
 ## 9. データの扱い
 
-LLM による説明のための外部送信は既定で無効です。外部サービスを選んで同意し、説明を求めると、日次または週次の集計値が送られます。
+LLM による説明のための外部送信は既定で無効です。外部サービスを選んで同意し、説明を求めると、日次または週次の集計値が送られます。定期実行を含め、`pha daily` は LLM にデータを送りません。
 
 - **クライアントの秘密情報、トークン、健康データ、グラフを Git に登録しないでください。** 既定の `data/` と `output/` は `.gitignore` で除外されています。保存先を変更した場合は新しい場所も除外対象か確認してください。
 - 重複期間の同じデータは、取得のたびに原本として複数回保存します。同期で SQLite の行を削除しても、過去の原本は削除しません。
@@ -418,6 +401,7 @@ LLM による説明のための外部送信は既定で無効です。外部サ�
 
 ## 10. 既知の制約と未確認事項
 
+- macOS と Windows の実機では、定期実行の登録と通知の動作は未確認です。
 - 第4節の4つのスコープでは、機器一覧（`pha devices`）は権限不足（403）で取得できません。必要な追加権限は未確認です。差分同期に機器一覧は不要です。
 - 心拍数の記録間隔などは、[実データで確認したこと](docs/api-notes.md#実データで確認したこと2026年12月19日fitbit-air8日分) を参照してください。API が提供する値には計算済みの指標も含まれ、センサーの生波形や全拍の間隔を取得できるとは限りません。
 - 取得途中で失敗した場合、保存済みのページは残りますが、その取得分は取り込まれません。同期の場合は `pha sync` を、個別取得の場合は同じ期間の `pha fetch` を再実行してください。
