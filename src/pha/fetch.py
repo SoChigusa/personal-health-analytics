@@ -8,7 +8,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .api import ApiError, HealthClient
 from .auth import AuthError
-from .config import ROOT, Paths, get_paths
+from . import resources
+from .config import Paths, get_paths
 
 DEFAULT_TYPES = [
     "heart-rate", "daily-resting-heart-rate", "heart-rate-variability",
@@ -85,6 +86,7 @@ def _archive(directory, manifest, pages, key):
         manifest["error"] = _error(exc)
         count = sum(page["n_points"] for page in manifest["pages"])
         exc.saved_count = count
+        exc.fetch_id = fetch_id
         exc.add_note(f"取得記録 {dest}")
         raise
     finally:
@@ -93,18 +95,26 @@ def _archive(directory, manifest, pages, key):
     return dest
 
 
+def type_info(data_type):
+    table = resources.load_data_types()
+    info = next((row for row in table if row["id"] == data_type), None)
+    if info is None:
+        raise _FilterError("未知の種別 ID")
+    return info
+
+
 def fetch_range(client: HealthClient, paths: Paths, data_type: str,
-                start: datetime, end: datetime, tz) -> Path:
+                start: datetime, end: datetime, tz, *, sync=False) -> Path:
     if not re.fullmatch(r"[a-z0-9-]+", data_type):
         raise _FilterError("不正な種別 ID")
     manifest = dict(data_type=data_type, filter=None, start=start.isoformat(),
                     end=end.isoformat(), tz=str(tz))
 
+    if sync:
+        manifest["sync"] = True
+
     def pages():
-        table = json.loads((ROOT / "docs/reference/data-types.json").read_text("utf-8"))
-        info = next((row for row in table if row["id"] == data_type), None)
-        if info is None:
-            raise _FilterError("未知の種別 ID")
+        info = type_info(data_type)
         manifest["filter"] = build_time_filter(info, start, end, tz)
         page_size = PAGE_SIZE.get(data_type, DEFAULT_PAGE_SIZE)
         days = CHUNK_DAYS.get(data_type)
@@ -125,14 +135,7 @@ def fetch_range(client: HealthClient, paths: Paths, data_type: str,
 
 
 def _local_zone():
-    name = os.getenv("TZ", "").lstrip(":")
-    if name and not name.startswith("/"):
-        return ZoneInfo(name)
-    path = Path(name or "/etc/localtime")
-    if path.exists():
-        with path.open("rb") as stream:
-            return ZoneInfo.from_file(stream, key=str(path.resolve()).split("zoneinfo/")[-1])
-    return datetime.now().astimezone().tzinfo
+    return resources.local_zone()
 
 
 def register(subparsers, token_provider_factory):

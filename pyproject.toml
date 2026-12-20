@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "pha"
 dynamic = ["version"]
 requires-python = ">=3.11"
-dependencies = ["requests", "plotly", "pandas"]
+dependencies = ["requests", "plotly", "pandas", "tzlocal", "tzdata; sys_platform == 'win32'"]
 
 [project.optional-dependencies]
 dev = ["pytest"]
@@ -19,3 +19,6 @@ version = {attr = "pha.__version__"}
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+pha = ["data/data-types.json"]

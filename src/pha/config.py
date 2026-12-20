@@ -1,4 +1,5 @@
 import os
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -28,8 +29,16 @@ class Paths:
             directory.mkdir(parents=True, exist_ok=True)
 
 
+def _user_data_dir() -> Path:
+    if sys.platform == "darwin":
+        return Path.home() / "Library/Application Support/pha"
+    if sys.platform == "win32":
+        return Path(os.getenv("LOCALAPPDATA") or Path.home() / "AppData/Local") / "pha"
+    return Path(os.getenv("XDG_DATA_HOME") or Path.home() / ".local/share") / "pha"
+
+
 def get_paths() -> Paths:
-    return Paths(
-        data_dir=Path(os.getenv("PHA_DATA_DIR") or ROOT / "data"),
-        output_dir=Path(os.getenv("PHA_OUTPUT_DIR") or ROOT / "output"),
-    )
+    editable = (ROOT / "pyproject.toml").is_file()
+    data = Path(os.getenv("PHA_DATA_DIR") or (ROOT / "data" if editable else _user_data_dir()))
+    output = Path(os.getenv("PHA_OUTPUT_DIR") or (ROOT if editable else data) / "output")
+    return Paths(data, output)

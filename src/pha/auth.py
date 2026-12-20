@@ -1,13 +1,17 @@
-"""Google desktop OAuth with a manually pasted redirect."""
+"""Google desktop OAuth with loopback and manual redirects."""
 import base64
 import hashlib
 import json
+import math
 import secrets
 import sys
+import webbrowser
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from time import monotonic
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 import requests
@@ -59,7 +63,7 @@ def _client(paths: Paths) -> dict:
         raise AuthError("デスクトップ アプリまたはウェブ アプリケーション用の client_secret.json が必要です。")
     if cfg["token_uri"] != "https://oauth2.googleapis.com/token":
         raise AuthError("Google の token_uri を確認してください。")
-    return cfg
+    return dict(cfg, is_web=not obj.get("installed"))
 
 
 def start_login(paths: Paths, scopes: Iterable[str] = DEFAULT_SCOPES) -> str:
@@ -67,18 +71,24 @@ def start_login(paths: Paths, scopes: Iterable[str] = DEFAULT_SCOPES) -> str:
     redirects = cfg.get("redirect_uris") or ["http://127.0.0.1"]
     if not isinstance(redirects, list) or not isinstance(redirects[0], str) or not redirects[0]:
         raise AuthError("redirect_uris を確認してください。")
+    url, pending = _authorization(cfg, redirects[0], scopes)
+    _save(paths.secrets_dir / "pending_auth.json", pending)
+    return url
+
+
+def _authorization(cfg, redirect_uri, scopes):
     verifier = secrets.token_urlsafe(32)
     digest = hashlib.sha256(verifier.encode()).digest()
     params = dict(
-        redirect_uri=redirects[0], state=secrets.token_urlsafe(32), scope=" ".join(scopes)
+        redirect_uri=redirect_uri, state=secrets.token_urlsafe(32), scope=" ".join(scopes)
     )
-    _save(paths.secrets_dir / "pending_auth.json", dict(params, code_verifier=verifier))
+    pending = dict(params, code_verifier=verifier)
     params.update(
         client_id=cfg["client_id"], response_type="code", access_type="offline",
         prompt="consent", code_challenge_method="S256",
         code_challenge=base64.urlsafe_b64encode(digest).decode().rstrip("="),
     )
-    return cfg["auth_uri"] + "?" + urlencode(params)
+    return cfg["auth_uri"] + "?" + urlencode(params), pending
 
 
 def _code(value: str, state: str) -> str:
@@ -135,13 +145,67 @@ def _exchange(paths, form, previous, session=None):
 def complete_login(paths: Paths, code_or_url: str) -> dict:
     path = paths.secrets_dir / "pending_auth.json"
     pending = _read(path, "state", "code_verifier", "redirect_uri", "scope")
+    token = _redeem(paths, pending, code_or_url)
+    path.unlink(missing_ok=True)
+    return token
+
+
+def _redeem(paths, pending, code_or_url):
     form = dict(
         grant_type="authorization_code", code=_code(code_or_url, pending["state"]),
         code_verifier=pending["code_verifier"], redirect_uri=pending["redirect_uri"],
     )
-    token = _exchange(paths, form, pending)
-    path.unlink(missing_ok=True)
-    return token
+    return _exchange(paths, form, pending)
+
+
+def _loopback(paths, cfg, timeout):
+    if not math.isfinite(timeout) or timeout <= 0:
+        raise AuthError("--timeout には正の秒数を指定してください。")
+    error = None
+    finished = False
+
+    class Callback(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass  # Never log authorization codes or state.
+
+        def setup(self):
+            self.request.settimeout(max(0.001, deadline - monotonic()))
+            super().setup()
+
+        def do_GET(self):
+            nonlocal error, finished
+            if self.path.partition("?")[0] != "/":
+                self.send_error(404)
+                return
+            finished = True
+            try:
+                _redeem(paths, pending, redirect_uri.rstrip("/") + self.path)
+            except (AuthError, OSError) as exc:
+                error = exc
+            message = ("サインインに失敗しました。" if error else
+                       "サインインが完了しました。このタブを閉じてください")
+            self.send_response(400 if error else 200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(f"<!doctype html><p>{message}</p>".encode())
+
+    with HTTPServer(("127.0.0.1", 0), Callback) as server:
+        redirect_uri = f"http://127.0.0.1:{server.server_port}/"
+        url, pending = _authorization(cfg, redirect_uri, DEFAULT_SCOPES)
+        print(url, flush=True)
+        try:
+            webbrowser.open(url)
+        except (webbrowser.Error, OSError):
+            pass
+        deadline = monotonic() + timeout
+        while not finished:
+            server.timeout = deadline - monotonic()
+            if server.timeout <= 0:
+                raise AuthError("サインインがタイムアウトしました。")
+            server.handle_request()
+        if error:
+            raise error
 
 
 def get_access_token(paths: Paths, session: requests.Session | None = None) -> str:
@@ -162,6 +226,12 @@ def _run(args) -> int:
     path = paths.secrets_dir / "token.json"
     try:
         if args.action == "login":
+            if not (args.manual or args.no_wait):
+                cfg = _client(paths)
+                if not cfg["is_web"]:
+                    _loopback(paths, cfg, args.timeout)
+                    return 0
+                print("ウェブ アプリケーション用のため、貼り付け方式に切り替えます。")
             print(start_login(paths))
             if args.no_wait:
                 return 0
@@ -188,7 +258,10 @@ def register(subparsers) -> None:
     parser = subparsers.add_parser("auth")
     parser.set_defaults(handler=_run)
     commands = parser.add_subparsers(dest="action", required=True)
-    commands.add_parser("login").add_argument("--no-wait", action="store_true")
+    login = commands.add_parser("login")
+    login.add_argument("--manual", action="store_true", help="転送先を手動で貼り付ける")
+    login.add_argument("--timeout", type=float, default=300, help="転送を待つ秒数（既定 300）")
+    login.add_argument("--no-wait", action="store_true")
     commands.add_parser("complete").add_argument("code_or_url")
     commands.add_parser("status")
     commands.add_parser("logout")

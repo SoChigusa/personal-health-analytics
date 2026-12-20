@@ -7,7 +7,7 @@ import sqlite3
 import warnings
 from collections import Counter
 from contextlib import closing
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 from .config import Paths, get_paths
 from .schema import DB_FILENAME, DDL, SCHEMA_VERSION
@@ -53,7 +53,7 @@ def connect(paths: Paths) -> sqlite3.Connection:
     db = sqlite3.connect(paths.db_dir / DB_FILENAME)
     with db:
         db.executescript(DDL)
-        db.execute("INSERT OR REPLACE INTO meta VALUES ('schema_version', ?)", (SCHEMA_VERSION,))
+        db.execute("INSERT OR IGNORE INTO meta VALUES ('schema_version', ?)", (SCHEMA_VERSION,))
     return db
 
 
@@ -119,9 +119,6 @@ def _convert(kind, point, fetch_id):
     if not isinstance(obj, dict):
         raise ValueError
     key = _point_name(point)
-    if not key:
-        canonical = json.dumps(point, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-        key = hashlib.sha256(canonical.encode()).hexdigest()
     source = _json(point.get("dataSource"))
     stages = []
     if table == "samples":
@@ -132,6 +129,11 @@ def _convert(kind, point, fetch_id):
         times = (date(d["year"], d["month"], d["day"]).isoformat(),)
     else:
         times = _interval(obj["interval"])
+
+    if not key:
+        identity = [kind, times[:2 if table == "intervals" else 1], point.get("dataSource")]
+        canonical = json.dumps(identity, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        key = hashlib.sha256(canonical.encode()).hexdigest()
 
     if kind == "sleep":
         main = obj.get("metadata", {}).get("mainSleep")
@@ -164,6 +166,47 @@ def _manifests(paths):
             yield kind, path.parent, json.loads(path.read_text("utf-8"))
 
 
+class _InvalidSnapshot(ValueError):
+    """A partial conversion cannot safely establish which points disappeared."""
+
+
+CIVIL_FILTER_MARGIN = timedelta(hours=14)
+
+
+def _prune(db, kind, table, manifest, fetch_id):
+    # Updated rows already carry this fetch_id. Compare UTC without Z so
+    # whole seconds sort before fractions, preserving nanosecond precision.
+    if table == "daily":
+        column = "date"
+        start, end = manifest["start"][:10], manifest["end"][:10]
+    else:
+        field = "time_utc" if table == "samples" else "start_utc"
+        column = f"rtrim({field}, 'Z')"
+        start_dt = datetime.fromisoformat(manifest["start"])
+        if ".civil_" in (manifest.get("filter") or ""):
+            # The API applies civil-time filters with each point's own UTC
+            # offset, which may differ from the zone the window was built in.
+            # Points within the largest possible offset (14 h) of the window
+            # start may not have been re-fetched, so never delete them.
+            start_dt += CIVIL_FILTER_MARGIN
+        start = _utc(start_dt.isoformat())[:-1]
+        end = _utc(manifest["end"])[:-1]
+    where = f"data_type=? AND {column}>=? AND {column}<? AND fetch_id<>?"
+    params = (kind, start, end, fetch_id)
+    if kind == "sleep":
+        db.execute(f"""DELETE FROM sleep_stages WHERE point_key IN
+                       (SELECT point_key FROM sessions WHERE {where})""", params)
+    return db.execute(f"DELETE FROM {table} WHERE {where}", params).rowcount
+
+
+def ingest_fetch(db, directory):
+    """Import one complete archive in the caller's transaction. Return accepted, skipped, deleted."""
+    manifest = json.loads((directory / "manifest.json").read_text("utf-8"))
+    if manifest["status"] != "complete":
+        raise ValueError("取得未完了")
+    return _import_fetch(db, directory.parent.name, directory, manifest)
+
+
 def _import_fetch(db, kind, directory, manifest):
     table = TYPES[kind][0]
     fetch_id = directory.name
@@ -176,9 +219,9 @@ def _import_fetch(db, kind, directory, manifest):
             except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
                 skipped += 1
                 continue
-            # A named point may have lost fields or stages since a previous fetch.
+            # A point may have lost fields or stages since a previous fetch.
             key = rows[0][1]
-            if _point_name(point) and table != "sessions":
+            if len(TYPES[kind][2]) > 1:
                 db.execute(f"DELETE FROM {table} WHERE data_type=? AND point_key=?", (kind, key))
             placeholders = ",".join("?" for _ in rows[0])
             db.executemany(f"INSERT OR REPLACE INTO {table} VALUES ({placeholders})", rows)
@@ -186,9 +229,14 @@ def _import_fetch(db, kind, directory, manifest):
                 db.execute("DELETE FROM sleep_stages WHERE point_key=?", (key,))
                 db.executemany("INSERT OR REPLACE INTO sleep_stages VALUES (?,?,?,?,?,?,?)", stages)
             count += 1
+    deleted = 0
+    if manifest.get("sync"):
+        if skipped:
+            raise _InvalidSnapshot("同期データの変換失敗")
+        deleted = _prune(db, kind, table, manifest, fetch_id)
     db.execute("INSERT OR REPLACE INTO ingested_fetches VALUES (?,?,?,?)",
                (kind, fetch_id, _utc(datetime.now(UTC).isoformat()), count))
-    return count, skipped
+    return count, skipped, deleted
 
 
 def ingest_all(paths: Paths, conn=None, *, force=False) -> dict:
@@ -196,6 +244,16 @@ def ingest_all(paths: Paths, conn=None, *, force=False) -> dict:
     if conn is None:
         with closing(connect(paths)) as db:
             return ingest_all(paths, db, force=force)
+    version = conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0]
+    if version == "1":
+        print("キーの定義が変わったため再構築します")
+        with conn:
+            for table in ("samples", "intervals", "daily", "sessions", "sleep_stages",
+                          "ingested_fetches", "sync_state", "meta"):
+                conn.execute(f"DELETE FROM {table}")
+            conn.execute("INSERT INTO meta VALUES ('schema_version', ?)", (SCHEMA_VERSION,))
+    elif version != str(SCHEMA_VERSION):
+        raise ValueError("未対応のスキーマです")
     counts = Counter(skipped=0)
     done = set(map(tuple, conn.execute("SELECT data_type, fetch_id FROM ingested_fetches")))
     archives = sorted(_manifests(paths), key=lambda item: (item[2].get("started_at_utc", ""), item[1].name))
@@ -205,8 +263,13 @@ def ingest_all(paths: Paths, conn=None, *, force=False) -> dict:
         if kind not in TYPES:
             warnings.warn(f"未対応の種別 {kind} をスキップします", stacklevel=2)
             continue
-        with conn:
-            count, skipped = _import_fetch(conn, kind, directory, manifest)
+        try:
+            with conn:
+                count, skipped, _ = _import_fetch(conn, kind, directory, manifest)
+        except _InvalidSnapshot as exc:
+            warnings.warn(f"{kind} {directory.name} {exc}", stacklevel=2)
+            counts["skipped"] += sum(page["n_points"] for page in manifest["pages"])
+            continue
         counts[kind] += count
         counts["skipped"] += skipped
     return dict(counts)
@@ -218,6 +281,9 @@ def _status(args):
     print(f"原本 complete={raw['complete']} failed={raw['failed']}")
     with closing(connect(paths)) as db:
         print("取り込み済み取得数", db.execute("SELECT count(*) FROM ingested_fetches").fetchone()[0])
+        print("同期 種別 最終成功終了UTC 最終実行UTC 取得ID 状態 エラー")
+        for row in db.execute("SELECT * FROM sync_state ORDER BY data_type"):
+            print(*row)
         print("種別 行数 最古 最新")
         for table, start, end in (("samples", "time_utc", "time_utc"),
                                   ("intervals", "start_utc", "end_utc"),

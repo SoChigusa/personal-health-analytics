@@ -6,17 +6,28 @@ the API reported for the measurement is kept separately (e.g. "32400s"), so
 local time can be reconstructed. Missing values are absent rows, never 0.
 
 `point_key` identifies a data point within a data type. It is the API's
-`name` when present, otherwise a sha256 of the canonical JSON of the point.
+`name` with a nonempty ID, otherwise SHA-256 of canonical JSON containing
+the type, dataSource and sample instant, interval endpoints, daily date or
+session start. Measurement values and offsets are excluded.
 Re-ingesting the same raw files must be idempotent (INSERT OR REPLACE on the
 primary keys below).
 """
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 DDL = """
 CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
     value TEXT
+);
+
+CREATE TABLE IF NOT EXISTS sync_state (
+    data_type TEXT PRIMARY KEY,
+    last_success_end_utc TEXT,
+    last_run_utc TEXT NOT NULL,
+    last_fetch_id TEXT,
+    last_status TEXT NOT NULL,
+    last_error TEXT
 );
 
 -- Instantaneous measurements (kind = sample): heart-rate, heart-rate-variability,

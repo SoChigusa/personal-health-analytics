@@ -10,13 +10,14 @@ def _token_provider_factory(paths):
 
 
 def register_commands(subparsers) -> None:
-    from . import auth, demo, fetch, ingest, plot
+    from . import auth, demo, fetch, ingest, plot, sync
 
     auth.register(subparsers)
     fetch.register(subparsers, _token_provider_factory)
     ingest.register(subparsers)
     plot.register(subparsers)
     demo.register(subparsers)
+    sync.register(subparsers, _token_provider_factory)
 
 
 def main(argv: list[str] | None = None) -> int:

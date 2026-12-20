@@ -2,11 +2,17 @@ import argparse
 import base64
 import hashlib
 import json
+import os
+import socket
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
+from io import BytesIO
 from datetime import UTC, datetime, timedelta
 from unittest.mock import Mock
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+import requests
 
 from pha import auth
 from pha.config import Paths
@@ -41,7 +47,8 @@ def test_login(paths, post):
     url = auth.start_login(paths)
     query = parse_qs(urlsplit(url).query)
     pending = paths.secrets_dir / "pending_auth.json"
-    assert pending.stat().st_mode & 0o777 == 0o600
+    if os.name == "posix":
+        assert pending.stat().st_mode & 0o777 == 0o600
     verifier = json.loads(pending.read_text())["code_verifier"]
     digest = hashlib.sha256(verifier.encode()).digest()
     assert query["code_challenge"] == [base64.urlsafe_b64encode(digest).decode().rstrip("=")]
@@ -58,7 +65,8 @@ def test_login(paths, post):
     assert form["redirect_uri"] == "http://localhost"
     assert not pending.exists()
     path = paths.secrets_dir / "token.json"
-    assert path.stat().st_mode & 0o777 == 0o600
+    if os.name == "posix":
+        assert path.stat().st_mode & 0o777 == 0o600
     assert json.loads(path.read_text()) == token
     assert datetime.fromisoformat(token["expiry"]).utcoffset() == timedelta(0)
     assert auth.get_access_token(paths) == "private-access"
@@ -81,7 +89,8 @@ def test_refresh(paths, post, seconds):
     path = paths.secrets_dir / "token.json"
     token["expiry"] = (datetime.now(UTC) + timedelta(seconds=seconds)).isoformat()
     path.write_text(json.dumps(token))
-    path.chmod(0o644)
+    if os.name == "posix":
+        path.chmod(0o644)
     session = Mock()
     session.post.return_value.status_code = 200
     session.post.return_value.json.return_value = dict(access_token="new", expires_in=3600)
@@ -91,7 +100,8 @@ def test_refresh(paths, post, seconds):
     assert saved["refresh_token"] == "private-refresh"
     assert saved["scope"] == "granted"
     assert saved["access_token"] == "new"
-    assert path.stat().st_mode & 0o777 == 0o600
+    if os.name == "posix":
+        assert path.stat().st_mode & 0o777 == 0o600
 
 
 @pytest.mark.parametrize("missing", [True, False])
@@ -133,7 +143,7 @@ def test_commands(paths, post, monkeypatch, capsys):
     run("logout")
     assert "なし" in run("status")
     monkeypatch.setattr("builtins.input", lambda prompt: "pasted")
-    run("login")
+    run("login", "--manual")
     assert post.call_args.kwargs["data"]["code"] == "pasted"
 
 
@@ -151,3 +161,111 @@ def test_web_client_redirect_to_google(paths, post):
     auth.complete_login(paths, f"https://www.google.com/?state={state}&code=abc&scope=x")
     assert post.call_args.kwargs["data"]["redirect_uri"] == "https://www.google.com"
     assert post.call_args.kwargs["data"]["code"] == "abc"
+
+
+@pytest.fixture(autouse=True)
+def browser(monkeypatch):
+    mock = Mock()
+    monkeypatch.setattr(auth.webbrowser, "open", mock)
+    return mock
+
+
+def login(*argv):
+    parser = argparse.ArgumentParser()
+    auth.register(parser.add_subparsers())
+    args = parser.parse_args(["auth", "login", *argv])
+    return args.handler(args)
+
+
+@pytest.fixture
+def loopback():
+    try:
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+    except PermissionError:
+        pytest.skip("Local TCP sockets are prohibited in this environment")
+
+
+@pytest.mark.parametrize("valid", [True, False])
+def test_callback(loopback, paths, browser, post, valid, capsys):
+    with ThreadPoolExecutor(1) as pool:
+        responses = []
+
+        def redirect(url):
+            query = parse_qs(urlsplit(url).query)
+            uri = query["redirect_uri"][0]
+            assert uri.startswith("http://127.0.0.1:") and uri.endswith("/")
+            params = dict(code="abc", state=query["state"][0] if valid else "wrong")
+            responses.append(pool.submit(requests.get, uri, params=params, timeout=5))
+
+        browser.side_effect = redirect
+        assert login("--timeout", "3") == (0 if valid else 1)
+        response = responses[0].result()
+    output = capsys.readouterr()
+    assert browser.call_args.args[0] in output.out
+    assert not (paths.secrets_dir / "pending_auth.json").exists()
+    if valid:
+        assert response.status_code == 200
+        assert "サインインが完了しました。このタブを閉じてください" in response.text
+        form = post.call_args.kwargs["data"]
+        assert form["code"] == "abc"
+        assert form["redirect_uri"] == response.url.split("?")[0]
+        digest = hashlib.sha256(form["code_verifier"].encode()).digest()
+        query = parse_qs(urlsplit(browser.call_args.args[0]).query)
+        assert query["code_challenge"] == [base64.urlsafe_b64encode(digest).decode().rstrip("=")]
+    else:
+        assert response.status_code == 400
+        assert "state" in output.err
+        post.assert_not_called()
+
+
+def test_timeout(loopback, paths, browser, post, capsys):
+    browser.side_effect = OSError()
+    assert login("--timeout", "0.02") == 1
+    output = capsys.readouterr()
+    assert browser.call_args.args[0] in output.out
+    assert "タイムアウト" in output.err
+    post.assert_not_called()
+
+
+def test_web_fallback(paths, browser, post, monkeypatch, capsys):
+    path = paths.secrets_dir / "client_secret.json"
+    path.write_text(json.dumps({"web": json.loads(path.read_text())["installed"]}))
+    monkeypatch.setattr("builtins.input", lambda prompt: "manual")
+    assert login() == 0
+    assert "貼り付け方式" in capsys.readouterr().out
+    browser.assert_not_called()
+    assert post.call_args.kwargs["data"]["code"] == "manual"
+
+
+@pytest.mark.parametrize("mode", ["success", "mismatch", "timeout"])
+def test_http_handler_without_network(paths, browser, post, monkeypatch, capsys, mode):
+    server = Mock(server_port=4567)
+    connection = Mock()
+    output = bytearray()
+    connection.sendall.side_effect = output.extend
+
+    def serve(address, handler):
+        assert address == ("127.0.0.1", 0)
+        server.handle_request.side_effect = lambda: handler(connection, address, server)
+        return server
+
+    def open_url(url):
+        query = parse_qs(urlsplit(url).query)
+        assert query["redirect_uri"] == ["http://127.0.0.1:4567/"]
+        state = query["state"][0] if mode == "success" else "wrong"
+        request = f"GET /?state={state}&code=abc HTTP/1.0\r\n\r\n"
+        connection.makefile.return_value = BytesIO(request.encode())
+
+
+    monkeypatch.setattr(auth, "HTTPServer", lambda *args: nullcontext(serve(*args)))
+    browser.side_effect = open_url
+    if mode == "timeout":
+        monkeypatch.setattr(auth, "monotonic", Mock(side_effect=[0, 301]))
+    assert login() == (0 if mode == "success" else 1)
+    if mode == "success":
+        assert "サインインが完了しました" in output.decode()
+        assert post.call_args.kwargs["data"]["code"] == "abc"
+    else:
+        post.assert_not_called()
+        assert ("state" if mode == "mismatch" else "タイムアウト") in capsys.readouterr().err
