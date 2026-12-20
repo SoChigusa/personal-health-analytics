@@ -10,7 +10,7 @@ def _token_provider_factory(paths):
 
 
 def register_commands(subparsers) -> None:
-    from . import auth, demo, fetch, ingest, plot, quality, sleep, sync
+    from . import auth, demo, fetch, ingest, plot, quality, recovery, sleep, sync
     from .dashboard import register as register_dashboard
 
     auth.register(subparsers)
@@ -21,6 +21,7 @@ def register_commands(subparsers) -> None:
     sync.register(subparsers, _token_provider_factory)
     quality.register(subparsers)
     sleep.register(subparsers)
+    recovery.register(subparsers)
     register_dashboard(subparsers)
 
 
