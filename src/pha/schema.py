@@ -16,6 +16,38 @@ primary keys below).
 SCHEMA_VERSION = 3
 
 DDL = """
+CREATE TABLE IF NOT EXISTS suggestions (
+    id INTEGER PRIMARY KEY,
+    rule_id TEXT NOT NULL,
+    created_date TEXT NOT NULL,
+    text TEXT NOT NULL,
+    evidence_json TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'new' CHECK(status IN ('new','accepted','dismissed','done')),
+    rating INTEGER CHECK(rating IN (-1,0,1)),
+    user_note TEXT,
+    updated_utc TEXT NOT NULL,
+    dismissed_date TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS active_suggestion ON suggestions(rule_id)
+    WHERE status IN ('new','accepted');
+
+CREATE TABLE IF NOT EXISTS experiments (
+    id INTEGER PRIMARY KEY,
+    title TEXT NOT NULL,
+    hypothesis TEXT,
+    intervention TEXT NOT NULL,
+    outcome TEXT NOT NULL,
+    lag INTEGER NOT NULL CHECK(lag IN (0,1)),
+    start_date TEXT NOT NULL,
+    end_date TEXT NOT NULL,
+    baseline_days INTEGER NOT NULL DEFAULT 14 CHECK(baseline_days > 0),
+    status TEXT NOT NULL DEFAULT 'planned' CHECK(status IN ('planned','running','finished','cancelled')),
+    result_json TEXT,
+    created_utc TEXT NOT NULL,
+    updated_utc TEXT NOT NULL,
+    note TEXT
+);
+
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY,
     kind TEXT NOT NULL,
