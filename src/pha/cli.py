@@ -10,7 +10,7 @@ def _token_provider_factory(paths):
 
 
 def register_commands(subparsers) -> None:
-    from . import anomaly, auth, correlate, demo, events, experiment, report, suggest, fetch, ingest, plot, quality, recovery, sleep, sync
+    from . import anomaly, auth, correlate, demo, events, experiment, llm, report, suggest, fetch, ingest, plot, quality, recovery, sleep, sync
     from .dashboard import register as register_dashboard
 
     auth.register(subparsers)
@@ -28,6 +28,7 @@ def register_commands(subparsers) -> None:
     report.register(subparsers)
     suggest.register(subparsers)
     experiment.register(subparsers)
+    llm.register(subparsers)
     register_dashboard(subparsers)
 
 

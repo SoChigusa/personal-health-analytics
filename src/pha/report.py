@@ -2,6 +2,7 @@
 
 import json
 import math
+import sys
 from contextlib import closing
 from datetime import date
 from html import escape
@@ -537,11 +538,35 @@ def _run(args):
     paths = get_paths()
     with closing(connect(paths)) as conn:
         s = (daily_summary if args.kind == "daily" else weekly_summary)(conn, args.day)
+    explanation = None
+    if args.show_payload or args.llm:
+        from . import llm
+
+        try:
+            if args.show_payload:
+                messages = llm.build_messages(s, args.kind)
+                print(json.dumps(dict(summary=s, messages=messages), ensure_ascii=False, indent=2))
+                return 0
+            explanation = llm.explain(s, args.kind, paths)
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            if args.show_payload:
+                return 1
+        except OSError:
+            print("LLM の送信記録を保存できませんでした", file=sys.stderr)
     out = args.out
     if args.format == "json":
+        if explanation:
+            s = dict(s, llm=explanation)
         content = json.dumps(s, ensure_ascii=False, indent=2, allow_nan=False)
     else:
         content = render_markdown(s, args.kind)
+        if explanation:
+            content += (
+                f"\n\n## AI による説明（{explanation['model']}、{explanation['base_url']}）\n\n"
+                "以下は LLM が上の数値から作成した文章です。誤りを含むことがあります。\n\n"
+                + explanation["text"]
+            )
         if args.format == "html":
             content = render_html(content)
             out = (
@@ -568,4 +593,6 @@ def register(subparsers):
         parser.add_argument(option, dest="day", type=date.fromisoformat)
         parser.add_argument("--format", choices=("md", "html", "json"), default="md")
         parser.add_argument("--out", type=Path)
+        parser.add_argument("--llm", action="store_true", help="LLM による説明を付ける")
+        parser.add_argument("--show-payload", action="store_true", help="送信せずに内容を表示")
         parser.set_defaults(handler=_run)

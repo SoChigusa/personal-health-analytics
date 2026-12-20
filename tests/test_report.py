@@ -24,6 +24,8 @@ def db(tmp_path_factory):
 def test_reports(db, kind):
     summary = (report.daily_summary if kind == "daily" else report.weekly_summary)(db)
     json.dumps(summary, allow_nan=False)
+    from pha import llm
+    assert json.loads(llm.build_messages(summary, kind)[1]["content"]) == summary
     md = report.render_markdown(summary, kind)
     assert "普段" in md if kind == "daily" else "前7日" in md
     assert "差 " in md and md.endswith("医療的な評価ではありません")

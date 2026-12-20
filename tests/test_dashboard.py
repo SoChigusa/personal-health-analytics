@@ -28,6 +28,7 @@ def test_dashboard(app, monkeypatch):
         "回復",
         "記録",
         "分析",
+        "レポート",
         "活動",
         "日次指標",
     ]
@@ -270,3 +271,66 @@ def test_lag_chart_short_history(days):
         else:
             assert rho == pytest.approx(1)
             assert lag not in notes
+
+
+def test_report_consent_and_export(app, monkeypatch, tmp_path):
+    at, _ = app
+    monkeypatch.setenv("PHA_OUTPUT_DIR", str(tmp_path))
+    secrets = tmp_path / "secrets"
+    secrets.mkdir(exist_ok=True)
+    (secrets / "llm.json").write_text('{"base_url":"http://localhost:8080"}')
+    calls = []
+
+    def explain(summary, kind, paths):
+        calls.append(kind)
+        return {"text": "合成結果", "model": "テスト", "base_url": "http://localhost:8080"}
+
+    monkeypatch.setitem(
+        sys.modules,
+        "pha.llm",
+        SimpleNamespace(
+            is_enabled=lambda paths: True,
+            build_messages=lambda s, k: [{"content": k}],
+            explain=explain,
+        ),
+    )
+    at.run()
+    assert not at.exception
+    assert at.tabs[6].button[1].disabled
+    at.tabs[6].checkbox[0].check().run()
+    assert not calls
+    at.tabs[6].button[1].click().run()
+    assert calls == ["daily"]
+    assert "合成結果" in [item.value for item in at.tabs[6].text]
+    at.tabs[6].radio[0].set_value("週次").run()
+    assert at.tabs[6].button[1].disabled
+    at.tabs[6].button[0].click().run()
+    assert (
+        "週次レポート" in next((tmp_path / "reports").glob("weekly-*.html")).read_text()
+    )
+
+
+def test_report_actions(app):
+    at, _ = app
+    at.run()
+
+    def click(label):
+        next(b for b in at.tabs[6].button if b.label == label).click().run()
+        assert not at.exception
+        assert not at.tabs[6].error
+
+    click("提案を更新")
+    tab = at.tabs[6]
+    next(t for t in tab.text_input if t.label == "メモ").set_value("合成メモ")
+    click("👍")
+    click("採用")
+    assert any("採用（1件）" in m.value for m in at.tabs[6].markdown)
+    tab = at.tabs[6]
+    next(t for t in tab.text_input if t.label == "タイトル").set_value("合成実験")
+    next(t for t in tab.text_input if t.label == "やること").set_value("散歩")
+    tab.date_input[-1].set_value(tab.date_input[0].value)
+    click("計画を保存")
+    click("開始")
+    click("終了")
+    click("振り返る")
+    assert any("95%区間" in m.value for m in at.tabs[6].markdown)
