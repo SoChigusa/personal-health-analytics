@@ -10,6 +10,7 @@ import pandas as pd
 
 from . import baseline, ingest
 from .config import get_paths
+from .correlate import excluded_dates, join_events, parse_kinds
 from .features import FEATURE_LABELS, FEATURE_UNITS, build_features
 
 SLEEP = {"tst_min": 30, "efficiency_pct": 3}
@@ -37,21 +38,34 @@ def _shifts(key, raw, covered):
     center = previous.median()
     change = (recent - center) / _spread(previous, FLOORS[key])
     unit = "ポイント" if key == "efficiency_pct" else FEATURE_UNITS[key]
-    for day in change[change.abs().round(12) >= 1.5].index:
-        if (day, key) in covered:
-            continue
-        now, before = recent.at[day], center.at[day]
-        if log:
-            now, before = np.exp(now), np.exp(before)
-        direction = "上昇" if now > before else "低下"
-        details = {key: dict(value=float(now), previous=float(before),
-                             z=float(change.at[day]), direction=direction)}
-        message = (f"直近7日の{NAMES[key]}の中央値が、その前の21日より"
-                   f" {abs(now - before):.3g} {unit} {direction}")
-        yield _event(day - pd.Timedelta(days=6), day, "level_shift", details, message)
+    hits = change[change.abs().round(12) >= 1.5]
+    hits = hits.drop([day for day in hits.index if (day, key) in covered])
+    for rising, signed in hits.groupby(hits > 0):
+        direction = "上昇" if rising else "低下"
+        # Seven-day windows touch when their end dates are seven days apart.
+        groups = signed.index.to_series().diff().gt(pd.Timedelta(days=7)).cumsum()
+        for _, run in signed.groupby(groups):
+            first = run.index[0] - pd.Timedelta(days=6)
+            last = run.index[-1]
+            peak = run.abs().idxmax()
+            now, before = recent.loc[run.index], center.loc[run.index]
+            if log:
+                now, before = np.exp(now), np.exp(before)
+            details = {key: dict(value=float(now.at[peak]), previous=float(before.at[peak]),
+                                 z=float(run.at[peak]), direction=direction)}
+            # The largest difference in original units can have a smaller z score.
+            differences = (now - before).abs()
+            day = differences.idxmax()
+            pos = x.index.get_loc(day) + 1
+            n = x.iloc[pos-7:pos].count()
+            prior = x.iloc[max(0, pos-28):pos-7].count()
+            message = (f"{first.date()}～{last.date()}の{NAMES[key]}は、"
+                       f"{day.date()}までの直近7日（測定{n}日）の中央値が"
+                       f"その前の{prior}日分の中央値より最大 {differences.at[day]:.3g} {unit} {direction}")
+            yield _event(first, last, "level_shift", details, message)
 
 
-def detect(features_df) -> pd.DataFrame:
+def detect(features_df, exclude_kinds=None) -> pd.DataFrame:
     """Use supplied daily z scores. Sustained events report the peak observation.
 
     Level shifts report the recent window, its median and signed standardized
@@ -61,6 +75,9 @@ def detect(features_df) -> pd.DataFrame:
         return pd.DataFrame(columns=COLUMNS)
     df = features_df.sort_index().asfreq("D")
     excluded = df.reindex(columns=["low_wear", "short_night"]).eq(True).any(axis=1)
+    if exclude_kinds:
+        excluded |= df.index.isin(excluded_dates(df, exclude_kinds))
+    excluded |= df.get("event_excluded", False)
     raw = df.reindex(columns=list(FLOORS)).astype(float)
     raw.loc[excluded] = np.nan
     z = pd.DataFrame(index=df.index)
@@ -119,6 +136,7 @@ def detect(features_df) -> pd.DataFrame:
 
 def register(subparsers):
     parser = subparsers.add_parser("anomalies")
+    parser.add_argument("--exclude-kinds", type=parse_kinds, help="当日と翌日を除くイベント種類（カンマ区切り）")
     parser.add_argument("--days", type=int)
     parser.add_argument("--start", type=date.fromisoformat)
     parser.add_argument("--end", type=date.fromisoformat)
@@ -130,10 +148,15 @@ def register(subparsers):
             parser.error("--days 正整数 または --start 開始日 --end 終了日 を指定してください")
         with closing(ingest.connect(get_paths())) as conn:
             df = build_features(conn, end=args.end)
+            if args.exclude_kinds:
+                df = join_events(conn, df, end=args.end, exclude_kinds=args.exclude_kinds)
         result = detect(df)
         first = args.start
         if args.days and not df.empty:
             first = df.index.max() - pd.Timedelta(days=args.days - 1)
+        if args.exclude_kinds:
+            count = df.event_excluded.loc[pd.Timestamp(first):].sum() if first else df.event_excluded.sum()
+            print(f"イベントによる除外日数　{count} 日")
         if first is not None and not result.empty:
             result = result[result.end_date >= pd.Timestamp(first)]
         if result.empty:

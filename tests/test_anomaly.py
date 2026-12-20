@@ -100,3 +100,26 @@ def test_sleep_uses_mad_above_floor():
     result = detect(frame(8, tst_min=history + [boundary]))
     assert result.kind.tolist() == ["single"]
     assert result.iloc[0].magnitude == pytest.approx(2.5)
+
+
+def test_merged_shifts():
+    df = frame(17, rhr=[60]*10 + [64]*3 + [68]*4)
+    row, = detect(df).itertuples()
+    assert (row.start_date, row.end_date) == (df.index[7], df.index[-1])
+    assert row.magnitude == 4
+    assert "2026-01-08～2026-01-17" in row.message
+    assert "その前の10日" in row.message and "最大 8" in row.message
+
+
+def test_exclude_events():
+    df = frame(4, rhr=65, rhr_z=[3, 3, 0, 3], travel_count=[1, 0, 0, 0])
+    result = anomaly.detect(df, exclude_kinds=["travel"])
+    assert result.start_date.tolist() == [df.index[-1]]
+
+
+def test_adjacent_shift_windows():
+    raw = frame(29, rhr=[60]*10 + [65]*12 + [75]*7).rhr
+    covered = {(day, "rhr") for day in raw.index if day not in raw.index[[13, 20, 28]]}
+    shifts = list(anomaly._shifts("rhr", raw, covered))
+    assert [row[:2] for row in shifts] == [(raw.index[7], raw.index[20]),
+                                          (raw.index[22], raw.index[28])]

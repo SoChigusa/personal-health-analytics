@@ -84,3 +84,36 @@ def test_cli(tmp_path, monkeypatch, capsys):
     assert "データ不足（0 日／必要 14 日）" in output
     assert "逆向き" in output and output.strip().endswith(c.NOTICE)
     assert len(pd.read_csv(path)) == 15
+
+
+def test_missing_event_records():
+    table = frame(y=range(20), caffeine_count=0, caffeine_last_clock_min=np.nan,
+                  caffeine_amount=0, late_meal_count=0)
+    pairs = [(x, "y", 1) for x in ("caffeine_last_clock_min", "caffeine_amount", "late_meal_count")]
+    rows = c.correlations(table, pairs)
+    assert rows.status.tolist() == ["no_events"] * 3
+    assert c._display(rows.iloc[0]) == "記録なし（pha log add caffeine で記録すると分析できます）"
+    table.loc[table.index[-1], "caffeine_count"] = 1
+    assert c.correlations(table, pairs).iloc[0].status == "insufficient"
+
+
+def test_event_exclusions():
+    table = frame(x=range(6), y=range(6), travel_count=[0, 1, 0, 0, 0, 0],
+                  illness_count=[0, 0, 1, 0, 0, 0])
+    row = c.correlations(table, [("x", "y", 1)], exclude_kinds="travel,illness").iloc[0]
+    assert (row.n, row.excluded) == (1, 4)
+    assert c.lag_scan(table, "x", "y", [0], exclude_kinds=["travel"]).iloc[0].n == 4
+
+
+def test_cli_exclusion_before_start(tmp_path, monkeypatch, capsys):
+    paths = Paths(tmp_path, tmp_path / "out")
+    monkeypatch.setattr(c, "get_paths", lambda: paths)
+    with closing(ingest.connect(paths)) as conn:
+        events.add_event(conn, "travel", "2026-01-01")
+        events.add_event(conn, "illness", "2026-01-03")
+    parser = argparse.ArgumentParser()
+    c.register(parser.add_subparsers())
+    args = parser.parse_args(["correlate", "--start", "2026-01-02", "--end", "2026-01-04",
+                              "--exclude-kinds", "travel,illness"])
+    assert args.handler(args) == 0
+    assert "イベントによる除外日数　3 日" in capsys.readouterr().out

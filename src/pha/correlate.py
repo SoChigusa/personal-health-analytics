@@ -45,11 +45,41 @@ NOTICE = ("観察データの相関です。因果関係を示すものではあ
           "交絡（移動・体調・曜日など）や記録漏れ、逆向きの関係の可能性があります。")
 
 
-def analysis_table(conn, start=None, end=None):
-    features = build_features(conn, start, end)
+EVENT_COLUMNS = {
+    kind + suffix: kind for kind in KINDS
+    for suffix in ("_count", "_amount", "_last_clock_min")
+}
+
+
+def parse_kinds(value):
+    kinds = tuple(k.strip() for k in value.split(",")) if isinstance(value, str) else value
+    if set(kinds) - KINDS.keys():
+        raise ValueError("未知のイベント種類です")
+    return kinds
+
+
+def excluded_dates(table, exclude_kinds):
+    columns = [k + "_count" for k in parse_kinds(exclude_kinds)]
+    hits = table[columns].gt(0).any(axis=1)
+    dates = pd.to_datetime(table.index[hits])
+    return dates.union(dates + pd.Timedelta(days=1))
+
+
+def join_events(conn, features, start=None, end=None, exclude_kinds=None):
+    # An event immediately before the requested range affects its first day.
+    if exclude_kinds and start:
+        start = pd.Timestamp(start).date() - timedelta(days=1)
     events = daily_event_table(conn, start, end).set_index("date")
     events.index = pd.to_datetime(events.index)
     table = features.join(events)
+    if exclude_kinds:
+        table["event_excluded"] = table.index.isin(excluded_dates(events, exclude_kinds))
+    return table
+
+
+def analysis_table(conn, start=None, end=None, exclude_kinds=None):
+    features = build_features(conn, start, end)
+    table = join_events(conn, features, start, end, exclude_kinds)
     for kind, spec in KINDS.items():
         count = kind + "_count"
         absent = table[count].isna() | table[count].eq(0)
@@ -62,7 +92,7 @@ def analysis_table(conn, start=None, end=None):
 def _aligned(table, x, y, lag):
     dates = pd.to_datetime(table.index)
     target = dates + pd.Timedelta(days=lag)
-    bad = table.filter(items=["low_wear", "short_night"]).eq(True).any(axis=1)
+    bad = table.filter(items=["low_wear", "short_night", "event_excluded"]).eq(True).any(axis=1)
     bad.index = dates
     excluded = bad.to_numpy() | bad.reindex(target, fill_value=False).to_numpy()
     a = table[x].to_numpy(dtype=float, na_value=np.nan)
@@ -109,6 +139,14 @@ def _association(table, x, y, lag, min_n, test):
     if test:
         row.update(description=DESCRIPTIONS.get((x, y, lag), f"{x}と{y}"),
                    ci_low=np.nan, ci_high=np.nan, p=np.nan, q=np.nan)
+    kind = EVENT_COLUMNS.get(x)
+    if kind:
+        counts = table.get(kind + "_count")
+        recorded = (counts.gt(0) if counts is not None else
+                    table[x].notna() if x.endswith("_clock_min") else table[x].gt(0))
+        if not recorded.any():
+            row["status"] = "no_events"
+            return row
     if n < min_n:
         return row
     if not n or np.ptp(a) == 0 or np.ptp(b) == 0:
@@ -129,8 +167,16 @@ def _association(table, x, y, lag, min_n, test):
     return row
 
 
-def correlations(table, pairs=HYPOTHESES, min_n=14):
+def _mark_exclusions(table, exclude_kinds):
+    if not exclude_kinds:
+        return table
+    mask = pd.to_datetime(table.index).isin(excluded_dates(table, exclude_kinds))
+    return table.assign(event_excluded=mask | table.get("event_excluded", False))
+
+
+def correlations(table, pairs=HYPOTHESES, min_n=14, exclude_kinds=None):
     """Spearman rho with approximate Fisher intervals and BH across tested pairs."""
+    table = _mark_exclusions(table, exclude_kinds)
     result = pd.DataFrame([_association(table, *pair, min_n, True) for pair in pairs])
     if not result.empty:
         tested = result.p.notna()
@@ -140,12 +186,14 @@ def correlations(table, pairs=HYPOTHESES, min_n=14):
     return result
 
 
-def lag_scan(table, x, y, lags=range(-2, 4), min_n=14):
+def lag_scan(table, x, y, lags=range(-2, 4), min_n=14, exclude_kinds=None):
+    table = _mark_exclusions(table, exclude_kinds)
     return pd.DataFrame([_association(table, x, y, lag, min_n, False) for lag in lags])
 
 
-def compare_event(table, kind, outcome, lag=1, min_days=5):
+def compare_event(table, kind, outcome, lag=1, min_days=5, exclude_kinds=None):
     """Median difference (recorded minus unrecorded), in outcome units."""
+    table = _mark_exclusions(table, exclude_kinds)
     counts, values, excluded = _aligned(table, kind + "_count", outcome, lag)
     yes, no = values[counts > 0], values[counts == 0]
     result = dict(kind=kind, outcome=outcome, lag=lag, excluded=excluded,
@@ -174,13 +222,15 @@ def compare_event(table, kind, outcome, lag=1, min_days=5):
 
 
 def _display(row):
+    if row.status == "no_events":
+        return f"記録なし（pha log add {EVENT_COLUMNS[row.x]} で記録すると分析できます）"
     if row.status == "insufficient":
         return f"データ不足（{row.n} 日／必要 14 日）"
     if row.status == "constant":
         return "値が一定"
     if row.status == "ok":
         return f"{row.rho:.3f}"
-    label = "検証する価値のある傾向の候補" if row.status == "candidate" else "候補基準に達せず"
+    label = "傾向の候補（要検証）" if row.status == "candidate" else "はっきりした傾向なし"
     return (f"{row.rho:.3f}\t[{row.ci_low:.3f}, {row.ci_high:.3f}]\t"
             f"{row.p:.4g}\t{row.q:.4g}\t{label}")
 
@@ -196,7 +246,9 @@ def _run(args):
         if start and end and start > end:
             raise ValueError("開始日が終了日より後です")
         with closing(connect(get_paths())) as conn:
-            table = analysis_table(conn, start, end)
+            table = analysis_table(conn, start, end, args.exclude_kinds)
+        if args.exclude_kinds:
+            print(f"イベントによる除外日数　{table.event_excluded.sum()} 日")
         results = correlations(table)
         if args.csv:
             results.to_csv(args.csv, index=False)
@@ -221,6 +273,7 @@ def _run(args):
 def register(subparsers):
     parser = subparsers.add_parser("correlate", help="時間遅れを考慮した相関分析")
     parser.set_defaults(handler=_run)
+    parser.add_argument("--exclude-kinds", type=parse_kinds, help="当日と翌日を除くイベント種類（カンマ区切り）")
     parser.add_argument("--days", type=int)
     parser.add_argument("--start", type=date.fromisoformat)
     parser.add_argument("--end", type=date.fromisoformat)
