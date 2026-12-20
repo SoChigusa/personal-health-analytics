@@ -3,7 +3,7 @@ import csv
 import math
 import re
 import sys
-from contextlib import closing
+from contextlib import closing, nullcontext
 from datetime import UTC, datetime, timedelta
 from datetime import date as Date
 from pathlib import Path
@@ -109,7 +109,7 @@ def daily_event_table(conn, start=None, end=None):
 
 
 def export_events(conn, path):
-    with open(path, "w", encoding="utf-8", newline="") as stream:
+    with (nullcontext(path) if hasattr(path, "write") else open(path, "w", encoding="utf-8", newline="")) as stream:
         writer = csv.writer(stream)
         writer.writerow(FIELDS)
         writer.writerows(conn.execute(f"SELECT {','.join(FIELDS)} FROM events ORDER BY id"))
@@ -117,7 +117,7 @@ def export_events(conn, path):
 
 def import_events(conn, path):
     count = 0
-    with open(path, encoding="utf-8-sig", newline="") as stream, conn:
+    with (nullcontext(path) if hasattr(path, "read") else open(path, encoding="utf-8-sig", newline="")) as stream, conn:
         reader = csv.DictReader(stream, strict=True)
         if reader.fieldnames != list(FIELDS):
             raise ValueError("CSVの列が一致しません")

@@ -1,0 +1,217 @@
+"""Local account and automation controls."""
+from argparse import Namespace
+from contextlib import closing
+import csv
+from datetime import time
+from io import StringIO
+import os
+import sqlite3
+import sys
+
+import streamlit as st
+
+from pha import __version__, auth, events, fmt, ingest, schedule
+from pha.labels import NAMES
+from pha.schema import DB_FILENAME
+from pha.resources import local_zone
+
+LOGIN = "再ログインが必要です。「設定」で Google にサインインしてください。"
+
+
+def refresh(message):
+    st.session_state.notice = message
+    st.cache_data.clear()
+    st.rerun()
+
+
+def sidebar(paths):
+    from pha import daily
+
+    with st.sidebar:
+        if st.button("今すぐ同期", key="sync_now"):
+            messages = []
+            with st.status("同期中…") as status:
+                def progress(name, outcome):
+                    safe = f"{NAMES.get(name, name)} {outcome}"
+                    messages.append(safe)
+                    st.text(safe)
+
+                result = daily._sync(paths, local_zone(), progress)
+                status.update(label="同期終了", state="complete" if result == "success" else "error")
+            st.session_state.sync_result = result, messages
+            st.cache_data.clear()
+            st.rerun()
+        if "sync_result" in st.session_state:
+            result, messages = st.session_state.sync_result
+            with st.expander("同期の結果", expanded=result != "success"):
+                if result != "auth_error":
+                    st.text("\n".join(messages))
+                if result == "busy":
+                    st.warning("同期または毎朝の処理を実行中です。")
+                elif result == "auth_error":
+                    st.warning(LOGIN)
+                elif result == "failed":
+                    st.error("同期に失敗した項目があります。")
+
+
+def account(paths):
+    st.subheader("Google へのサインイン")
+    client, exists, saved = auth.login_status(paths)
+    if saved:
+        st.text(f"サインイン済み（トークン保存日時 {saved.astimezone(local_zone()):%Y-%m-%d %H:%M %z}）")
+        confirm = st.checkbox("保存したトークンを削除する")
+        if st.button("サインアウト", disabled=not confirm):
+            auth.logout(paths)
+            st.session_state.pop("login_url", None)
+            refresh("サインアウトしました。")
+    else:
+        st.text("未サインイン")
+    if not exists:
+        st.info("README 第4節を参照し、次の場所にファイルを置いてください。")
+        st.code(str(client))
+        st.button("設定を再確認")
+        return
+    st.caption("client_secret.json あり")
+    try:
+        cfg = auth._client(paths)
+        if st.button("サインイン"):
+            st.session_state.login_url = auth.start_login(paths)
+        if "login_url" in st.session_state:
+            st.link_button("Google で許可する（新しいタブ）", st.session_state.login_url)
+            with st.form("callback", clear_on_submit=True):
+                url = st.text_input("許可後の転送先 URL（ページが開かなくてもアドレスをコピー）", type="password")
+                if st.form_submit_button("完了"):
+                    auth.complete_login(paths, url)
+                    del st.session_state.login_url
+                    st.session_state.pop("sync_result", None)
+                    refresh("サインインしました。")
+        if not cfg["is_web"] and st.button("ブラウザでの許可を待ち受ける"):
+            with st.spinner(f"ブラウザで許可してください（最長{fmt.duration(2)}）"):
+                auth._loopback(paths, cfg, 120, lambda url: st.link_button("Google を開く", url))
+            st.session_state.pop("login_url", None)
+            st.session_state.pop("sync_result", None)
+            refresh("サインインしました。")
+    except (auth.AuthError, OSError, ValueError):
+        st.error("サインインできませんでした。設定ファイルと許可を確認し、時間切れの場合はやり直してください。")
+
+
+def ai(paths):
+    from pha import llm
+
+    st.subheader("AI による説明")
+    try:
+        current = llm._load(paths)
+    except ValueError:
+        st.warning("保存済みの設定を読み込めません。再設定してください。")
+        current = {}
+    st.text("有効" if current.get("consent") is True else "無効")
+    if current:
+        st.text(f"送信先 {current['base_url']}　モデル {current['model']}")
+    presets = {"OpenAI": "https://api.openai.com/v1", "手元の LLM": "http://localhost:11434/v1", "任意の URL": ""}
+    old = current.get("base_url", presets["OpenAI"])
+    index = next((i for i, value in enumerate(presets.values()) if value == old), 2)
+    choice = st.selectbox("送信先", list(presets), index=index)
+    url = presets[choice] or st.text_input("送信先 URL", old if index == 2 else "")
+    model = st.text_input("モデル名", current.get("model", ""))
+    methods = {"キーなし": None, "環境変数名": "api_key_env"}
+    if sys.platform == "darwin":
+        methods["キーチェーンの項目名"] = "api_key_keychain"
+    fields = list(methods.values())
+    if url == old and any(current.get(k) for k in fields[1:]):
+        index = next(i for i, k in enumerate(fields) if current.get(k))
+    elif url == presets["OpenAI"]:
+        index = len(fields) - 1  # keychain on macOS, environment variable elsewhere
+    else:
+        index = 0
+    method = st.radio("API キーの取得方法", list(methods), index=index, key="method_" + url)
+    defaults = dict(api_key_env="OPENAI_API_KEY", api_key_keychain="openai-api-key")
+    config = dict(base_url=url.rstrip("/"), model=model)
+    if field := methods[method]:
+        saved = current.get(field) if url == old else None
+        config[field] = st.text_input(method, saved or (defaults[field] if url == presets["OpenAI"] else ""),
+                                      help="キー自体は入力しないでください。")
+    st.caption("接続確認では指定先の /models にキーを使って問い合わせます。健康データは送りません。送信先が信頼できることを確認してください。")
+    if st.button("接続を確認"):
+        try:
+            found, code = llm.check_connection(config)
+            st.text("API キーを読み取れました" if found else "キーなし")
+            st.text(f"HTTP {code}" if code else "接続できませんでした")
+        except ValueError:
+            st.error("送信先、モデル名、キーの取得方法と読み取り権限を確認してください。")
+    st.write("説明の作成時に日次・週次の集計（日時、睡眠・回復・活動、品質、逸脱、生活習慣の種類・日時・量や件数、相関候補）を送ります。メモ、生データ、識別子、位置情報は送りません。")
+    agreed = st.checkbox(f"{url or '（送信先が未入力）'}（モデル {model.strip() or '未入力'}）に集計を送ることに同意する")
+    ready = agreed and bool(url.strip()) and bool(model.strip())
+    try:
+        if st.button("有効にする", disabled=not ready) and ready:
+            llm.save_config(paths, config, True)
+            refresh("説明を有効にしました。")
+        if st.button("無効にする", disabled=not current):
+            llm.save_config(paths, current)
+            refresh("説明を無効にしました。")
+    except (ValueError, OSError):
+        st.error("入力内容と設定の保存先を確認してください。")
+
+
+def routine(paths):
+    from pha import daily
+
+    st.subheader("定期実行")
+    code, output, _ = schedule.execute(Namespace(action="status"))
+    st.text(output)
+    if code:
+        st.warning("登録状況を確認できません。")
+    hour = st.time_input("毎日の実行時刻", time(7, 30), step=60)
+    weekly = {"月曜日": "auto", "毎回": "always", "作成しない": "never"}
+    option = st.selectbox("週次レポート", list(weekly))
+    demo = os.getenv("PHA_DASHBOARD_DEMO") == "1"
+    install = st.button("登録・更新", disabled=demo)
+    confirmed = st.checkbox("定期実行の登録を解除する")
+    if st.button("解除", disabled=demo or not confirmed) or install:
+        args = Namespace(action="install" if install else "uninstall",
+                         time=hour.strftime("%H:%M"), weekly=weekly[option], dry_run=False)
+        code, output, _ = schedule.execute(args)
+        if code:
+            st.error("登録を変更できません。定期実行のサービスと権限を確認してください。")
+        else:
+            refresh(output)
+    st.subheader("毎朝の処理を今すぐ実行")
+    sync = st.checkbox("同期を含める", True)
+    notify = st.checkbox("通知する", True)
+    st.caption("上で選んだ週次レポートの設定を使います。AI への送信はありません。")
+    if st.button("毎朝の処理を今すぐ実行"):
+        with st.spinner("毎朝の処理を実行中…"):
+            code, lines = daily.execute(Namespace(no_sync=not sync, no_notify=not notify,
+                                                  weekly=weekly[option], dry_run=False))
+        refresh("\n".join(line.replace(daily.LOGIN, LOGIN) for line in lines))
+
+
+def transfer(paths):
+    st.subheader("記録の書き出し・読み込み")
+    data = StringIO(newline="")
+    path = paths.db_dir / DB_FILENAME
+    if path.is_file():
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            events.export_events(db, data)
+        st.download_button("生活習慣の記録をダウンロード", data.getvalue().encode(), "events.csv", "text/csv")
+    upload = st.file_uploader("生活習慣の記録", type="csv")
+    if st.button("CSV を読み込む", disabled=upload is None):
+        try:
+            with closing(ingest.connect(paths)) as db:
+                count = events.import_events(db, StringIO(upload.getvalue().decode("utf-8-sig"), newline=""))
+            refresh(f"重複を除き {count}件を追加しました。")
+        except (OSError, ValueError, csv.Error, sqlite3.Error, OverflowError):
+            st.error("読み込みに失敗しました。CSV の形式と内容を確認してください。")
+
+
+def render(paths, available=True):
+    if message := st.session_state.pop("notice", None):
+        st.text(message)
+    for section in [account, ai, routine, transfer]:
+        if not available and section in (ai, routine):
+            continue
+        try:
+            section(paths)
+        except (OSError, ValueError, csv.Error, sqlite3.Error, OverflowError):
+            st.error("設定の読み込みまたは処理に失敗しました。")
+    st.subheader("保存先とバージョン")
+    st.text(f"データ　{paths.data_dir}\nレポート　{paths.output_dir / 'reports'}\nバージョン　{__version__}")

@@ -20,3 +20,6 @@ date	document	sha256	scan_candidates	summary
 2026-12-20	docs/reports.md	d35d7383f80edfd371677f82a2076a7d63cb1e918d00153efbf37a5e1cd7e85f	28	送る内容の説明の差分を通読し、実際の送信内容（--show-payload）と照合。日本語の項目名、表示と同じ表記、記録の範囲とメールを送らない点を確認
 2026-12-20	docs/privacy-policy.md	6890226abe74d459e3b572d7f310f3eefca2c00e63f1f1615c8165eb68bd6808	61	オーケストレーター自身が執筆。保存先、スコープ、送信先、LLM の送信条件、取り消し方法をコードと照合。profile スコープは現機能で未使用と明記
 2026-12-20	README.md	58009edb8ecdd3b031012b4d2d183c62f5acbd1c6fe5cf1e7e5222743c2e878c	68	第9節にプライバシー ポリシーへの案内を1文追加。リンク先を確認
+2026-12-20	docs/reports.md	dd7e6b505cce8dd7f696aee1600b6553df88726e7dc9ff528716dac568afdfba	31	画面からの有効化とキーチェーン方式の説明を通読。キーの保存手順を、実際に動作を確かめた pbpaste 方式に差し替え、128文字の切り捨ての注意と既定の項目名を追記
+2026-12-20	README.md	c8c1442d204e823de03c180fbe9bf419cb6009cb9e6375b4a38e6ed661d9d540	71	画面でのサインイン・同期の手順と設定タブの行を通読し、画面と照合（待ち受け2分、貼り付け方式、CSV の重複除外）
+2026-12-20	docs/scheduling.md	7115e69e99cfd0434160c74f777e6fbf3621c88b44907a2243c0a3cd3f656dcd	11	画面からの登録・即時実行の節を通読し、設定タブの表示と照合

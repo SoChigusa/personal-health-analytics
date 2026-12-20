@@ -31,6 +31,7 @@ def test_dashboard(app, monkeypatch):
         "レポート",
         "活動",
         "日次指標",
+        "設定",
     ]
     assert any(m.value == "データ品質は未対応" for m in at.info)
     assert len(at.get("plotly_chart")) - len(at.tabs[5].get("plotly_chart")) == 16

@@ -158,7 +158,18 @@ def _redeem(paths, pending, code_or_url):
     return _exchange(paths, form, pending)
 
 
-def _loopback(paths, cfg, timeout):
+def login_status(paths):
+    token = paths.secrets_dir / "token.json"
+    client = paths.secrets_dir / "client_secret.json"
+    saved = datetime.fromtimestamp(token.stat().st_mtime, UTC) if token.is_file() else None
+    return client, client.is_file(), saved
+
+
+def logout(paths):
+    (paths.secrets_dir / "token.json").unlink(missing_ok=True)
+
+
+def _loopback(paths, cfg, timeout, show=None):
     if not math.isfinite(timeout) or timeout <= 0:
         raise AuthError("--timeout には正の秒数を指定してください。")
     error = None
@@ -193,7 +204,10 @@ def _loopback(paths, cfg, timeout):
     with HTTPServer(("127.0.0.1", 0), Callback) as server:
         redirect_uri = f"http://127.0.0.1:{server.server_port}/"
         url, pending = _authorization(cfg, redirect_uri, DEFAULT_SCOPES)
-        print(url, flush=True)
+        if show:
+            show(url)
+        else:
+            print(url, flush=True)
         try:
             webbrowser.open(url)
         except (webbrowser.Error, OSError):
@@ -239,7 +253,7 @@ def _run(args) -> int:
         elif args.action == "complete":
             complete_login(paths, args.code_or_url)
         elif args.action == "logout":
-            path.unlink(missing_ok=True)
+            logout(paths)
         elif path.exists():
             token = _read(path, "expiry", "scope")
             print(f"トークンあり\n期限 {token['expiry']}\nスコープ {token['scope']}")

@@ -87,7 +87,17 @@ def register(subparsers, token_provider_factory):
     parser.set_defaults(handler=run)
 
 
-def run_sync(args, paths, zone, token_provider_factory, *, emit=print, on_error=None):
+def run_sync(args, paths, zone, token_provider_factory, *, emit=print, on_error=None, progress=None):
+    from .operation import exclusive, Busy
+    try:
+        with exclusive(paths, args.dry_run):
+            return _run_sync(args, paths, zone, token_provider_factory, emit=emit, on_error=on_error, progress=progress)
+    except Busy:
+        emit("同期または毎朝の処理を実行中です")
+        return 3
+
+
+def _run_sync(args, paths, zone, token_provider_factory, *, emit=print, on_error=None, progress=None):
     now = datetime.now(UTC)
     history = {} if args.full else _history(paths)
     if args.dry_run:
@@ -96,12 +106,13 @@ def run_sync(args, paths, zone, token_provider_factory, *, emit=print, on_error=
         if db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0] != str(ingest.SCHEMA_VERSION):
             ingest.ingest_all(paths, db)
         client = fetch.HealthClient(token_provider_factory(paths))
-        return synchronize(args, paths, now, zone, history, db, client, emit, on_error)
+        return synchronize(args, paths, now, zone, history, db, client, emit, on_error, progress)
 
 
-def synchronize(args, paths, now, zone, history, db=None, client=None, emit=print, on_error=None):
+def synchronize(args, paths, now, zone, history, db=None, client=None, emit=print, on_error=None, progress=None):
     failed = False
     for name in dict.fromkeys(args.types):
+        succeeded = False
         fetch_id = None
         try:
             if name not in ingest.TYPES:
@@ -117,6 +128,7 @@ def synchronize(args, paths, now, zone, history, db=None, client=None, emit=prin
             with db:
                 count, _, deleted = ingest.ingest_fetch(db, directory)
                 _record(db, name, now, fetch_id, end)
+            succeeded = True
             emit(f"{name} 成功 {count}件 削除 {deleted}件")
         except Exception as exc:
             if on_error:
@@ -127,6 +139,8 @@ def synchronize(args, paths, now, zone, history, db=None, client=None, emit=prin
                 with db:
                     _record(db, name, now, getattr(exc, "fetch_id", fetch_id), error=error)
             emit(f"{name} 失敗 {error}")
+        if progress:
+            progress(name, "失敗" if not succeeded else "成功")
     if not args.no_rollup:
         for name in ROLLUPS:
             if name not in args.types:
@@ -141,4 +155,6 @@ def synchronize(args, paths, now, zone, history, db=None, client=None, emit=prin
                 if on_error:
                     on_error(exc)
                 emit(f"警告 {name} 日別集計の取得失敗 {fetch._error(exc)}")
+                if progress:
+                    progress(name, "日別集計の取得失敗")
     return int(failed)

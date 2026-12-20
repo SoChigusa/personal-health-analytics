@@ -16,7 +16,7 @@ STATUS = dict(success="成功", failed="失敗", skipped="省略", auth_error=LO
               disabled="無効（PHA_NOTIFY=0）")
 
 
-def _sync(paths, zone):
+def _sync(paths, zone, progress=None):
     args = argparse.Namespace(types=fetch.DEFAULT_TYPES, initial_days=30,
                               no_rollup=False, full=False, dry_run=False)
     errors = []
@@ -28,10 +28,12 @@ def _sync(paths, zone):
 
     try:
         code = sync.run_sync(args, paths, zone, lambda p: lambda: auth.get_access_token(p),
-                             emit=lambda *args: None, on_error=record)
+                             emit=lambda *args: None, on_error=record, progress=progress)
     except Exception as exc:
         record(exc)
         code = 1
+    if code == 3:
+        return "busy"
     if code == 2 or any(errors):
         return "auth_error"
     return "failed" if code or errors else "success"
@@ -71,6 +73,22 @@ def _message(summary, count):
 
 
 def _run(args):
+    code, lines = execute(args)
+    print(*lines, sep="\n")
+    return code
+
+
+def execute(args):
+    from .operation import exclusive, Busy
+    paths = get_paths()
+    try:
+        with exclusive(paths, args.dry_run):
+            return _execute(args, paths)
+    except Busy:
+        return 1, ["同期または毎朝の処理を実行中です"]
+
+
+def _execute(args, paths):
     zone = resources.local_zone()
     now = datetime.now(UTC)
     today = now.astimezone(zone).date()
@@ -78,11 +96,8 @@ def _run(args):
     enabled = dict(sync=not args.no_sync, daily=True, weekly=weekly, suggest=True,
                    notify=not args.no_notify and os.getenv("PHA_NOTIFY") != "0")
     if args.dry_run:
-        for key, label in LABELS.items():
-            print(label, "実行予定" if enabled[key] else "省略")
-        return 0
-
-    paths = get_paths()
+        return 0, [label + (" 実行予定" if enabled[key] else " 省略")
+                   for key, label in LABELS.items()]
     state_path = paths.data_dir / "state" / "daily.json"
     log = paths.data_dir / "logs" / f"daily-{today:%Y%m%d}.log"
     results = {}
@@ -156,8 +171,7 @@ def _run(args):
     except OSError:
         results["state"] = "failed"
         lines.append("状態保存 失敗")
-    print(*lines, sep="\n")
-    return 2 if results["sync"] == "auth_error" else int("failed" in results.values())
+    return (2 if results["sync"] == "auth_error" else int("failed" in results.values())), lines
 
 
 def register(subparsers):

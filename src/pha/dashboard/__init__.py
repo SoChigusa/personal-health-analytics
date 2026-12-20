@@ -43,4 +43,4 @@ def _run(args):
 
     with TemporaryDirectory() as root:
         make_demo_db(Path(root) / "db" / DB_FILENAME)
-        return subprocess.call(cmd, env={**os.environ, "PHA_DATA_DIR": root})
+        return subprocess.call(cmd, env={**os.environ, "PHA_DATA_DIR": root, "PHA_OUTPUT_DIR": root, "PHA_DASHBOARD_DEMO": "1"})

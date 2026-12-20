@@ -4,6 +4,7 @@ import json
 import os
 import re
 import sys
+import subprocess
 from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
@@ -247,6 +248,12 @@ def _check(config):
     url = config["base_url"]
     parsed = urlsplit(url)
     env = config.get("api_key_env")
+    item = config.get("api_key_keychain")
+    if item is not None:
+        if env is not None or not isinstance(item, str) or not item.strip() or "\0" in item:
+            raise ValueError("キーの取得方法と項目名を確認してください")
+        if sys.platform != "darwin":
+            raise ValueError("キーチェーンは macOS 専用です")
     if (parsed.scheme not in ("http", "https") or not parsed.hostname
             or parsed.username is not None or parsed.query or parsed.fragment
             or "\\" in url or re.search(r"\s", url) or parsed.port == 0
@@ -274,12 +281,60 @@ def is_enabled(paths) -> bool:
         return False
 
 
+def read_key(config):
+    _check(config)
+    item = config.get("api_key_keychain")
+    if item:
+        try:
+            result = subprocess.run(
+                ["security", "find-generic-password", "-s", item, "-w"],
+                capture_output=True, text=True, timeout=30, check=True)
+            if result.stdout.strip():
+                return result.stdout.rstrip("\r\n")
+        except (OSError, subprocess.SubprocessError, ValueError):
+            pass
+        raise ValueError("キーチェーンから API キーを読み取れませんでした")
+    env = config.get("api_key_env")
+    key = os.environ.get(env) if env else None
+    if env and not key:
+        raise ValueError("API キーの環境変数が未設定です")
+    return key
+
+
+def check_connection(config):
+    key = read_key(config)
+    headers = {"Authorization": f"Bearer {key}"} if key else {}
+    try:
+        with requests.Session() as session:
+            session.trust_env = False
+            response = session.get(config["base_url"].rstrip("/") + "/models",
+                                   headers=headers, timeout=10, allow_redirects=False)
+            return bool(key), response.status_code
+    except (requests.RequestException, ValueError):
+        return bool(key), None
+
+
+def save_config(paths, config, consent=None):
+    _check(config)
+    if consent is None:
+        config["consent"] = False
+    else:
+        config.update(consent=consent, consented_at=datetime.now(UTC).isoformat() if consent else None)
+    paths.secrets_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    (paths.secrets_dir / "llm.json").write_text(json.dumps(config), encoding="utf-8")
+
+
 def _command(args):
     paths = get_paths()
     try:
         if args.action == "setup":
             config = dict(base_url=args.base_url.rstrip("/"), model=args.model,
                           api_key_env=args.api_key_env)
+            if args.api_key_keychain is not None:
+                if sys.platform != "darwin":
+                    print("キーチェーンは macOS 専用です", file=sys.stderr)
+                    return 1
+                config["api_key_keychain"] = args.api_key_keychain
         else:
             config = _load(paths)
             if not config:
@@ -288,19 +343,19 @@ def _command(args):
         local = _check(config)
         print("手元で処理（外部送信なし）" if local else "外部サービスに送信")
         print(f"送信先 {config['base_url']}/chat/completions　モデル {config['model']}")
-        print("API キーの環境変数", config.get("api_key_env") or "なし")
+        if config.get("api_key_keychain"):
+            print("キーチェーンの項目名", config["api_key_keychain"])
+        else:
+            print("API キーの環境変数", config.get("api_key_env") or "なし")
         if args.action == "setup":
             print("送信する健康情報は日次・週次サマリーの JSON のみです。"
                   "日時、睡眠・回復・活動の指標、データ品質、逸脱、生活習慣の記録（日次は種類・日時・量、"
                   "週次は件数）、週次の全期間の相関候補を含みます。"
                   "手入力のメモ・生データ・識別子・位置情報は送りません。")
             consent = args.yes or input("送信に同意しますか [y/N] ").strip().lower() == "y"
-            config.update(consent=consent, consented_at=datetime.now(UTC).isoformat() if consent else None)
+            save_config(paths, config, consent)
         elif args.action == "disable":
-            config["consent"] = False
-        if args.action != "status":
-            paths.secrets_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-            (paths.secrets_dir / "llm.json").write_text(json.dumps(config), encoding="utf-8")
+            save_config(paths, config)
         print("有効" if config.get("consent") is True else "無効", config.get("consented_at") or "")
         return 0
     except (ValueError, OSError, EOFError):
@@ -313,7 +368,9 @@ def register(subparsers):
     setup = commands.add_parser("setup")
     setup.add_argument("--base-url", required=True)
     setup.add_argument("--model", required=True)
-    setup.add_argument("--api-key-env")
+    keys = setup.add_mutually_exclusive_group()
+    keys.add_argument("--api-key-env")
+    keys.add_argument("--api-key-keychain")
     setup.add_argument("--yes", action="store_true")
     for parser in (setup, commands.add_parser("status"), commands.add_parser("disable")):
         parser.set_defaults(handler=_command)
@@ -332,10 +389,7 @@ def explain(summary, kind, paths) -> dict:
     if config.get("consent") is not True:
         raise ValueError(DISABLED)
     messages = build_messages(summary, kind)
-    env = config.get("api_key_env")
-    key = os.environ.get(env) if env else None
-    if env and not key:
-        raise ValueError("API キーの環境変数が未設定です")
+    key = read_key(config)
     url = config["base_url"]
     body = dict(model=config["model"], messages=messages, temperature=0.2)
     now = datetime.now(UTC)
