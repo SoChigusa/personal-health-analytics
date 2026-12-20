@@ -10,6 +10,8 @@ from pathlib import Path
 
 import pandas as pd
 
+from pha import fmt
+
 from . import (
     anomaly,
     baseline,
@@ -20,9 +22,9 @@ from . import (
     resources,
     sleep,
     sleep_score,
+    wear,
 )
 from .config import get_paths
-from . import wear
 from .ingest import connect
 
 DAY = pd.Timedelta(days=1)
@@ -54,6 +56,17 @@ WEEK = (
 LABEL = {k: v.split("（")[0] for k, v in features.FEATURE_LABELS.items()}
 LABEL.update(wake_local_clock_min="起床時刻・現地", bedtime_sd_min="就寝時刻の標準偏差")
 UNIT = dict(features.FEATURE_UNITS, bedtime_sd_min="分")
+FLAGS = {
+    "low_wear": "夜間の装着不足",
+    "fragmented": "複数の睡眠記録",
+    "short_night": "短い睡眠",
+    "no_stages": "睡眠段階の記録不足",
+    "tz_change": "時差の変化",
+}
+COMPONENT_NAMES = {
+    "sleep": {"duration": "時間", "continuity": "連続性", "architecture": "段階構成", "regularity": "規則性"},
+    "recovery": {"hrv": "心拍変動", "rhr": "安静時心拍数", "sleep": "睡眠", "rr": "呼吸数", "temp": "皮膚温"},
+}
 NOTICE = "医療的な評価ではありません"
 
 
@@ -94,7 +107,7 @@ def _base(conn, nights, requested):
 
 
 def _anomalies(frame, start, end):
-    rows = anomaly.detect(frame)
+    rows = anomaly.detect(frame, export=True)
     return [
         r
         for r in rows.to_dict("records")
@@ -277,7 +290,7 @@ def weekly_summary(conn, end=None) -> dict:
 
 
 def _fmt(k, value, delta=False):
-    if value is None:
+    if pd.isna(value):
         return "—"
     if k in (BED, WAKE, LAST):
         if not delta:
@@ -287,10 +300,9 @@ def _fmt(k, value, delta=False):
         unit = UNIT[k]
     if delta and unit == "%":
         unit = "ポイント"
-    precision = 0 if unit in ("分", "歩", "kcal") else 1
-    if k == "tst_min" and not delta:
-        h, m = divmod(round(value), 60)
-        return f"{h}時間{m}分"
+    if unit in ("分", "時間", "点"):
+        return fmt.amount(value, unit, delta)
+    precision = 0 if unit in ("歩", "kcal") else 1
     sign = "+" if delta else ""
     return f"{value:{sign}.{precision}f}{unit}"
 
@@ -319,7 +331,7 @@ def _table(lines, headers, rows):
 def _daily(lines, s):
     lines.append("## 前夜の睡眠と回復・前日の活動")
     lines.append(
-        "普段の基準は睡眠が起床日前14日、回復が前28日、活動が活動日前28日の中央値です。時刻差は分で示します。"
+        "普段の基準は睡眠が起床日前14日、回復が前28日、活動が活動日前28日の中央値です。"
     )
     rows = []
     for section in ("sleep", "recovery", "activity"):
@@ -337,20 +349,13 @@ def _daily(lines, s):
     _table(lines, ["指標", "値", "基準", "差", "基準の日数", "普段からの離れ具合（z）"], rows)
     r = s["recovery"]
     lines.append(f"回復スコア {_fmt('recovery_score',r['score'])}")
-    for section, weights, names in (
-        ("sleep", sleep_score.WEIGHTS, ["時間", "連続性", "段階構成", "規則性"]),
-        (
-            "recovery",
-            recovery.WEIGHTS,
-            ["心拍変動", "安静時心拍数", "睡眠", "呼吸数", "皮膚温"],
-        ),
-    ):
+    for section, names in COMPONENT_NAMES.items():
         title = "睡眠" if section == "sleep" else "回復"
         lines.append(
             f"- {title}の内訳　"
             + "、".join(
                 name + " " + _fmt("sleep_score", s[section]["components"][key])
-                for name, key in zip(names, weights)
+                for key, name in names.items()
             )
         )
     if r["status"] == "learning":
@@ -359,10 +364,23 @@ def _daily(lines, s):
         )
     elif r["status"] == "partial":
         lines.append("- 回復の評価に使える指標は一部のみです。")
-    lines.extend("- " + m["text"] for m in s["highlights"])
-    lines.extend("- " + note for note in r["notes"])
+    remaining = {m["metric"]: m for m in s["highlights"]}
+    for note in r["notes"]:
+        scores = []
+        for key in list(remaining):
+            name = "皮膚温" if key == "temp" else LABEL[key]
+            if name in note:
+                label = name + " " if "ともに" in note else ""
+                scores.append(f"{label}z {remaining.pop(key)['z']:+.1f}")
+        lines.append("- " + note + ("（" + "、".join(scores) + "）" if scores else ""))
+    lines.extend("- " + m["text"] for m in remaining.values())
+    if s["events"]:
+        lines.extend(["", "### 前日と当日の生活習慣の記録", ""])
     for e in s["events"]:
-        lines.append(f"- {e['date']} {e['time'] or ''} {events.KINDS[e['kind']].name}")
+        parts = [e["date"][5:].replace("-", "/"), e["time"], events.KINDS[e["kind"]].name]
+        if e["amount"] is not None:
+            parts.append(fmt.amount(e["amount"], e["unit"]))
+        lines.append("- " + " ".join(filter(None, parts)))
 
 
 def _weekly(lines, s):
@@ -392,15 +410,11 @@ def _weekly(lines, s):
     for key, title in (("best_day", "最高"), ("worst_day", "最低")):
         if item := s[key]:
             lines.append(
-                f"- 回復スコア{title}　{item['date']}（{item['score']:.1f}点）"
+                f"- 回復スコア{title}　{item['date']}（{fmt.integer(item['score'])}点）"
             )
-    lines.append(
-        "イベント記録　"
-        + (
-            "、".join(f"{events.KINDS[k].name} {n}件" for k, n in s["events"].items())
-            or "なし"
-        )
-    )
+    if s["events"]:
+        lines.extend(["", "### 今週の生活習慣の記録", ""])
+        lines.extend(f"- {events.KINDS[k].name} {n}件" for k, n in s["events"].items())
     lines.extend(["", "## 傾向の候補（全期間）"])
     for pair in s["correlations"]:
         lines.append(
@@ -451,7 +465,7 @@ def render_markdown(summary, kind="daily") -> str:
         period = a["start_date"]
         if period != a["end_date"]:
             period += "～" + a["end_date"]
-        lines.append(f"- {period}　{a['message']}")
+        lines.append(f"- {period}　{anomaly.display_message(a['message'])}")
     if not s["anomalies"]:
         lines.append("集計できた範囲で目立つ逸脱はありません。")
     q = s["data_quality"]
@@ -472,14 +486,7 @@ def render_markdown(summary, kind="daily") -> str:
         )
         if (q["previous_wear_hours"] or 0) < 20:
             lines.append("- 前日の装着時間が20時間未満または不明です。")
-        flags = {
-            "low_wear": "夜間の装着不足",
-            "fragmented": "複数の睡眠記録",
-            "short_night": "短い睡眠",
-            "no_stages": "睡眠段階の記録不足",
-            "tz_change": "時差の変化",
-        }
-        lines.extend("- " + flags[f] for f in s["sleep"]["flags"])
+        lines.extend("- " + FLAGS[f] for f in s["sleep"]["flags"])
     if q["missing"]:
         lines.append(
             "- 欠測・算出不可　"
@@ -527,7 +534,7 @@ def render_html(markdown) -> str:
                 "li"
                 if tag
                 else (
-                    "h2"
+                    "h3" if line.startswith("### ") else "h2"
                     if line.startswith("## ")
                     else "h1" if line.startswith("# ") else "p"
                 )
@@ -548,7 +555,7 @@ def _run(args):
         try:
             if args.show_payload:
                 messages = llm.build_messages(s, args.kind)
-                print(json.dumps(dict(summary=s, messages=messages), ensure_ascii=False, indent=2))
+                print(json.dumps(dict(summary=json.loads(messages[1]["content"]), messages=messages), ensure_ascii=False, indent=2))
                 return 0
             explanation = llm.explain(s, args.kind, paths)
         except ValueError as exc:

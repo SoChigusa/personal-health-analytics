@@ -1,12 +1,15 @@
 """Personal deviations on local wake dates."""
 
 import json
+import re
 from contextlib import closing
 from datetime import date
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+
+from pha import fmt
 
 from . import baseline, ingest
 from .config import get_paths
@@ -30,7 +33,7 @@ def _event(first, last, kind, details, message):
     return first, last, kind, list(details), details, magnitude, message
 
 
-def _shifts(key, raw, covered):
+def _shifts(key, raw, covered, export=False):
     log = key == "hrv"
     x = np.log(raw.where(raw > 0)) if log else raw
     recent = x.rolling(7, min_periods=5).median()
@@ -59,12 +62,14 @@ def _shifts(key, raw, covered):
             pos = x.index.get_loc(day) + 1
             n = x.iloc[pos-7:pos].count()
             prior = x.iloc[max(0, pos-28):pos-7].count()
+            value = differences.at[day]
+            size = f"{value:.3g} {unit}" if export else _size(value, unit)
             message = (f"{NAMES[key]}の直近7日（測定{n}日、〜{day.date()}）の中央値が、"
-                       f"その前の{prior}日分より最大 {differences.at[day]:.3g} {unit} {direction}")
+                       f"その前の{prior}日分より最大 {size} {direction}")
             yield _event(first, last, "level_shift", details, message)
 
 
-def detect(features_df, exclude_kinds=None) -> pd.DataFrame:
+def detect(features_df, exclude_kinds=None, *, export=False) -> pd.DataFrame:
     """Use supplied daily z scores. Sustained events report the peak observation.
 
     Level shifts report the recent window, its median and signed standardized
@@ -127,10 +132,24 @@ def detect(features_df, exclude_kinds=None) -> pd.DataFrame:
                     events.append(_event(day, day, "single", {key: item}, message))
                     covered.add((day, key))
     for key in FLOORS:
-        events.extend(_shifts(key, raw[key], covered))
+        events.extend(_shifts(key, raw[key], covered, export))
     return pd.DataFrame(events, columns=COLUMNS).sort_values(
         ["start_date", "end_date"], ignore_index=True
     )
+
+
+def _size(value, unit):
+    return fmt.duration(value) if unit == "分" else f"{value:.1f}{unit}"
+
+
+def display_message(message):
+    # Keep the original message in machine-readable exports.
+    def replace(match):
+        value, unit = match.groups()
+        size = _size(float(value), unit)
+        return "最大 " + size + " "
+
+    return re.sub(r"最大 ([0-9.e+-]+) (\S+)(?: |$)", replace, message)
 
 
 def register(subparsers):
@@ -149,7 +168,7 @@ def register(subparsers):
             df = build_features(conn, end=args.end)
             if args.exclude_kinds:
                 df = join_events(conn, df, end=args.end, exclude_kinds=args.exclude_kinds)
-        result = detect(df)
+        result = detect(df, export=True)
         first = args.start
         if args.days and not df.empty:
             first = df.index.max() - pd.Timedelta(days=args.days - 1)
@@ -167,7 +186,7 @@ def register(subparsers):
                 if row.end_date != row.start_date:
                     period += f"～{row.end_date.date()}"
                 names = "、".join(NAMES[k] for k in row.metrics)
-                print(period, KINDS[row.kind], names, row.message, sep="\t")
+                print(period, KINDS[row.kind], names, display_message(row.message), sep="\t")
         if args.csv:
             result = result.copy()
             for column in ("metrics", "values"):

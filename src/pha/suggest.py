@@ -6,6 +6,8 @@ from datetime import UTC, date, datetime, timedelta
 
 import pandas as pd
 
+from pha import fmt
+
 from . import anomaly, correlate, events, ingest
 from .config import get_paths
 from .resources import local_zone
@@ -24,13 +26,13 @@ def _now():
 def _sleep(c):
     values = c.week.tst_min.dropna()
     if len(values) and values.median() < 420:
-        return f"睡眠時間の中央値 {values.median():.0f}分（{len(values)}夜、420分未満）"
+        return f"睡眠時間の中央値 {fmt.duration(values.median())}（{len(values)}夜、7時間未満）"
 
 
 def _bedtime(c):
     values = c.week.onset_local_clock_min.dropna()
     if values.std() > 60:
-        return f"就寝時刻の標準偏差 {values.std():.0f}分（{len(values)}夜、60分超）"
+        return f"就寝時刻の標準偏差 {fmt.duration(values.std())}（{len(values)}夜、1時間超）"
 
 
 def _recovery(c):

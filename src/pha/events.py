@@ -4,12 +4,14 @@ import math
 import re
 import sys
 from contextlib import closing
-from datetime import UTC, date as Date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
+from datetime import date as Date
 from pathlib import Path
 from typing import NamedTuple
 
 import pandas as pd
 
+from . import fmt
 from .config import get_paths
 from .ingest import connect
 from .resources import local_zone
@@ -168,6 +170,10 @@ def _run(args):
                     raise ValueError("--start と --end は両方指定してください")
                 frame = list_events(conn, start, end, args.kind)
                 frame["kind"] = frame.kind.map(lambda k: KINDS[k].name)
+                durations = frame.unit.eq("分") & frame.amount.notna()
+                frame["amount"] = frame.amount.astype(object)
+                frame.loc[durations, "amount"] = frame.loc[durations, "amount"].map(fmt.duration)
+                frame.loc[durations, "unit"] = ""
                 table = frame[["id", "date", "time", "kind", "amount", "unit", "note"]]
                 table.columns = ["ID", "日付", "時刻", "種類", "量", "単位", "メモ"]
                 with pd.option_context("display.unicode.east_asian_width", True):

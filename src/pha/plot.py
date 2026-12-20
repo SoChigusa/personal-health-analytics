@@ -10,6 +10,8 @@ import pandas as pd
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
+from pha import fmt
+
 from .config import get_paths
 from .labels import AVG, DAILY, HR, HRV, LABELS, RESP, RMSSD, TEMP, stage_label
 from .schema import DB_FILENAME
@@ -329,15 +331,16 @@ def _night_trace(df):
 def plot_sleep_totals(df):
     minutes = (df.end_utc - df.start_utc).dt.total_seconds() / 60
     totals = minutes.groupby([df.stage, df.night]).sum()
-    fig = _figure("夜ごとの睡眠段階別合計", "時間 (分)", "起床日（現地）")
+    fig = _figure("夜ごとの睡眠段階別合計", "時間", "起床日（現地）")
     for stage in _stage_order(df):
         values = totals.loc[[stage]]
         fig.add_bar(
             x=values.index.get_level_values(1),
-            y=values,
+            y=values / 60,
+            customdata=values.map(fmt.duration),
             name=stage_label(stage),
             marker_color=STAGE_COLORS.get(stage, "#777777"),
-            hovertemplate="%{x|%Y-%m-%d}<br>%{y} 分",
+            hovertemplate="%{x|%Y-%m-%d}<br>%{customdata}",
         )
     return fig.update_layout(barmode="stack", legend_traceorder="normal")
 

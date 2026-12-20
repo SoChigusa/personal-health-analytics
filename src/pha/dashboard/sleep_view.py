@@ -5,7 +5,7 @@ from datetime import timedelta
 import pandas as pd
 import plotly.graph_objects as go
 
-from pha import sleep, sleep_score
+from pha import fmt, sleep, sleep_score
 from pha.plot import STAGE_COLORS
 
 PARTS = dict(
@@ -46,6 +46,10 @@ def load(db, start, end):
     return nights.set_index("sleep_date").sort_index()
 
 
+def score(value, signed=False):
+    return fmt.integer(value, signed, missing="")
+
+
 def number(value, signed=False):
     if pd.isna(value):
         return ""
@@ -75,7 +79,7 @@ def score_chart(df):
                 y=contribution.where(df.score.notna()),
                 name=label,
                 marker_color=color,
-                hovertemplate="%{y:.1f}点",
+                hovertemplate="%{y:.0f}点",
             )
     fig.add_scatter(
         x=df.index,
@@ -84,7 +88,7 @@ def score_chart(df):
         mode="lines+markers",
         line_color="#333333",
         text=df.apply(exclusions, axis=1),
-        hovertemplate="%{y:.1f}点<br>%{text}",
+        hovertemplate="%{y:.0f}点<br>%{text}",
     )
     return fig.update_layout(
         barmode="stack",
@@ -101,17 +105,23 @@ def trends(df, labels, unit, title, *, deltas=False):
         if not df[key].notna().any():
             continue
         text = None
-        hover = "%{y:.1f}" + unit
+        hover = "%{customdata}" if unit == "分" else "%{y:.1f}" + unit
         if deltas:
             suffix = "ポイント" if unit == "%" else unit
             text = [
-                "" if pd.isna(v) else f"<br>個人基準との差 {v:+.1f}{suffix}"
+                (
+                    ""
+                    if pd.isna(v)
+                    else "<br>個人基準との差 "
+                    + (fmt.duration(v, True) if unit == "分" else f"{v:+.1f}{suffix}")
+                )
                 for v in df[key + "_delta"]
             ]
             hover += "%{text}"
         fig.add_scatter(
             x=df.index,
-            y=df[key],
+            y=df[key] / 60 if key == "tst_min" else df[key],
+            customdata=df[key].map(fmt.duration) if unit == "分" else None,
             name=label,
             mode="lines+markers",
             line_color=STAGE_COLORS.get(key.split("_")[0].upper(), color),
@@ -119,7 +129,11 @@ def trends(df, labels, unit, title, *, deltas=False):
             hovertemplate=hover,
         )
     if fig.data:
-        return fig.update_layout(title=title, yaxis_title=unit, hovermode="x unified")
+        return fig.update_layout(
+            title=title,
+            yaxis_title="時間" if "tst_min" in labels else unit,
+            hovermode="x unified",
+        )
 
 
 def clock(minutes):
@@ -159,9 +173,9 @@ def nightly_table(df):
             "日付": df.index.strftime("%Y-%m-%d"),
             "就寝": df.onset_local_clock_min.map(clock),
             "起床": df.wake_local_clock_min.map(clock),
-            "睡眠時間（分）": df.tst_min.map(number),
+            "睡眠時間": df.tst_min.map(lambda v: fmt.duration(v, missing="")),
             "睡眠効率（%）": df.efficiency_pct.map(number),
-            "スコア": df.score.map(number),
+            "スコア": df.score.map(score),
             "フラグ": df["flags"].map(
                 lambda items: "、".join(FLAGS.get(x, x) for x in items)
             ),

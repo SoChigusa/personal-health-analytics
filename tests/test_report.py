@@ -25,7 +25,9 @@ def test_reports(db, kind):
     summary = (report.daily_summary if kind == "daily" else report.weekly_summary)(db)
     json.dumps(summary, allow_nan=False)
     from pha import llm
-    assert json.loads(llm.build_messages(summary, kind)[1]["content"]) == summary
+    assert json.loads(llm.build_messages(summary, kind)[1]["content"]) == llm.to_readable(
+        summary, kind, zone=report.resources.local_zone()
+    )
     md = report.render_markdown(summary, kind)
     assert "普段" in md if kind == "daily" else "前7日" in md
     assert "差 " in md and md.endswith("医療的な評価ではありません")
@@ -117,4 +119,25 @@ def test_daily_display(db, monkeypatch):
     assert "- 2026-12-14～2026-12-15　変化" in md
     assert "普段からの離れ具合（z）" in md
     assert "2026-12-20 02:35（現地）" in md
-    assert "睡眠中 5.5時間（睡眠記録 6.0時間のうち）" in md
+    assert "睡眠中 5時間30分（睡眠記録 6時間のうち）" in md
+
+
+def test_report_units_and_notes(db):
+    s = report.daily_summary(db)
+    s["events"] = []
+    assert "生活習慣の記録" not in report.render_markdown(s)
+    s["events"] = [dict(date="2026-12-19", time=None, kind="caffeine", amount=200, unit="mg")]
+    s["highlights"] = [dict(metric="hrv", z=-1.7, text="心拍変動は普段より低めです")]
+    s["recovery"]["notes"] = ["心拍変動が普段より大きく低い"]
+    s["sleep"]["metrics"]["sleep_score"]["value"] = 86.5
+    s["sleep"]["metrics"][report.BED]["delta"] = -180
+    s["anomalies"] = [dict(start_date="12/19", end_date="12/19", message="最大 0.745 ℃ 上昇")]
+    md = report.render_markdown(s)
+    html = report.render_html(md)
+    assert "<h3>前日と当日の生活習慣の記録</h3>" in html
+    for output in (md, html):
+        assert "12/19 カフェイン 200mg" in output
+        assert "心拍変動は普段より低め" not in output
+        assert "心拍変動が普段より大きく低い" in output and "z -1.7" in output
+        assert "最大 0.7℃" in output
+        assert "87点" in output and "-3時間" in output
