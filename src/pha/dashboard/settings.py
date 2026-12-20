@@ -88,6 +88,9 @@ def login_flow(paths, cfg, place, scopes):
     if not pending or pending[0] != place:
         return
     st.link_button("Google で許可する（新しいタブ）", pending[1])
+    st.caption("許可したあと「このサイトにアクセスできません」と表示されるのは正常です。"
+               "そのページのアドレス欄の URL をすべてコピーし、下の欄に貼り付けて「完了」を押してください。"
+               "URL は数分で無効になるので、早めに貼り付けてください。")
     with st.form(f"callback_{place}", clear_on_submit=True):
         url = st.text_input("許可後の転送先 URL（ページが開かなくてもアドレスをコピー）", type="password")
         if st.form_submit_button("完了"):
