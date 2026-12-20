@@ -4,3 +4,4 @@ date	document	sha256	scan_candidates	summary
 2026-12-19	README.md	fe10c3a6812ea483bb83318a43f22eb4acef534cb6ddbd88895f4b6c807acb5a	38	defined 種別 (data type) at first use (1 edit); other terms standard or expanded at first use; commands/paths are usage instructions
 2026-12-19	README.md	284f63d30e6c5ef957bbb8d582d6df151f03146ae7e5da0437f28ff1ea17d9a4	40	orchestrator edit: scope selection via Google Health API list, web-server client option; defined リダイレクト URI at first use
 2026-12-19	docs/api-notes.md	1cd65c529c3bdd6da75452ca28ed23ac12c0302bfa2c6d5284a0155963a44919	252	orchestrator added real-data findings section (page size, HR interval, empty name IDs, pairedDevices 403); terms consistent with earlier sections
+2026-12-20	README.md	a5c0810dc75cdb9885b8cf3405f57077f3a700b4b1acaebd756782a5dc1c80df	51	replaced REPOSITORY_URL placeholder with clone URL, example user name aya -> <ユーザー名> (8), removed stray blank line; new terms (種別, 差分同期, 重複期間) defined at first use
