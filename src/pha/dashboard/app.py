@@ -9,6 +9,8 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
+from pha import baseline, recovery
+from pha.dashboard import recovery_view as rv
 from pha import plot, sleep_score
 from pha.sleep import sleep_regularity_index
 from pha.dashboard import sleep_view as sv
@@ -304,6 +306,84 @@ def sleep(sessions, stages, history, sri, start):
     scoring_method()
 
 
+@st.cache_data(max_entries=6)
+def recovery_data(key, start, end):
+    with connect(key) as db:
+        return rv.load(db, start, end)
+
+
+def recovery_summary(history, start):
+    df = history.loc[str(start) :]
+    if df.empty:
+        st.info("回復に関する記録がありません。")
+        return
+    day = df.index[-1]
+    row = df.iloc[-1]
+    st.subheader(f"回復スコア　{day:%Y-%m-%d}")
+    st.caption("各100点満点。矢印は前日との差です。")
+    for col, (key, label) in zip(st.columns(6), rv.FIELDS.items()):
+        previous = history[key].get(day - timedelta(days=1), float("nan"))
+        col.metric(
+            label, sv.number(row[key]), sv.number(row[key] - previous, True) or None
+        )
+    if row.days_needed:
+        st.info(rv.learning(row.days_needed))
+    if row.notes:
+        st.warning("\n".join("- " + note for note in row.notes))
+    chart(rv.score_chart(df))
+    st.subheader("指標と個人基準")
+    st.caption("破線は基準の中央値、帯は中央値から上下に基準幅を取った範囲です。")
+    for key in baseline.METRICS:
+        show_chart(rv.metric_chart(df, key), f"{rv.PARTS[key]}の記録がありません。")
+    st.subheader("参考指標")
+    st.caption("これらの指標は回復スコアには使っていません。")
+    for col, key in zip(st.columns(3), baseline.DISPLAY):
+        with col:
+            show_chart(
+                rv.reference_chart(df, key), f"{rv.REFERENCE[key]}の記録がありません。"
+            )
+    st.subheader("日ごとの記録")
+    table(rv.daily_table(df))
+
+
+def recovery_method():
+    with st.expander("回復スコアの計算方法"):
+        st.write(
+            f"独自のスコアです。医療的な評価ではありません。（{recovery.SCORE_VERSION}）"
+        )
+        st.write(
+            "採点できた要素の重みの合計が100%になるよう調整して加重平均します。"
+            "心拍変動と安静時心拍数の両方が採点できない日は総合点を出しません。"
+        )
+        st.write(
+            "直前28日間から3時間未満の夜を除き、指標ごとに中央値を求めます。"
+            "7日分未満は学習中です。基準幅は中央絶対偏差の1.4826倍と下限の大きい方です。"
+            "心拍変動は自然対数で計算し、図では元の単位に戻しています。"
+        )
+        st.write(
+            "中央値との差を基準幅で割った値が「普段からの離れ具合」です。"
+            "安静時心拍数は符号を反転して採点します。区切りの間は直線で補間し、"
+            "範囲外では最寄りの端の得点を使います。"
+        )
+        rows = []
+        for key, weight in recovery.WEIGHTS.items():
+            floor, curve = "—", "睡眠スコアを使用"
+            if key in recovery.CURVES:
+                metric = baseline.METRICS[key]
+                unit = "（自然対数）" if metric.transform == "log" else metric.unit
+                floor = f"{metric.floor}{unit}"
+                curve = "　".join(f"{x} → {y}点" for x, y in zip(*recovery.CURVES[key]))
+            rows.append(
+                {
+                    "要素": rv.PARTS[key],
+                    "重み（%）": weight,
+                    "基準幅の下限": floor,
+                    "採点に使う値 → 得点": curve,
+                }
+            )
+        table(rows)
+
+
 def activity(rows):
     for kind, field in [
         ("steps", "count"),
@@ -350,7 +430,9 @@ def main():
         return
     start, end = dates
     sessions, stages, rows, daily = observations(key, start, end)
-    a, b, c, d, e = st.tabs(["概要", "心拍数", "睡眠", "活動", "日次指標"])
+    a, b, c, recovery_tab, d, e = st.tabs(
+        ["概要", "心拍数", "睡眠", "回復", "活動", "日次指標"]
+    )
     with a:
         st.subheader("同期状態")
         table(display(sync))
@@ -376,6 +458,9 @@ def main():
             )
     with c:
         sleep(sessions, stages, *sleep_data(key, start, end), start)
+    with recovery_tab:
+        recovery_summary(recovery_data(key, start, end), start)
+        recovery_method()
     with d:
         activity(rows)
     with e:

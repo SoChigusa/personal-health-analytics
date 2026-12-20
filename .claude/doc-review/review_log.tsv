@@ -9,3 +9,5 @@ date	document	sha256	scan_candidates	summary
 2026-12-20	README.md	da31db0309a347ec059749e0019f60f5263b56c8fca39e2d7aa4187f0d1d8563	59	reviewed dashboard/quality additions; terms (欠落区間, 推定装着時間, 主睡眠) defined at first use, section refs checked; no edits needed
 2026-12-20	docs/sleep-score.md	00f81c2813c2ad9ee1908ee8f5aa48167e611223b840ab3614ad439554b474c0	36	昼寝の印の出所を明記(1)、SRI の最小組数の意味を補足(1)、連続性の区切りが Ohayon 2017 の目安に基づくことと独自設定の範囲を正確化(1)。略語はすべて初出で展開済み、識別子は付録のみ
 2026-12-20	README.md	bcaee06a04143243dd6909020cd102eadba0c5d62eb4db83fbafc7dce6fdb494	63	pha sleep と睡眠タブの節を通読。CSV は初出展開済み、用語の変更なし
+2026-12-20	docs/recovery-score.md	08977d8ba30e9754e53c8d0e85dc0fdbf5603ced8b8ae46e33024096bf06eb7b	11	SpO₂ を初出で併記(1)、日次値の出所を明記(1)。HRV・z値は初出で定義済み、識別子は付録のみ。記述をコードと照合（学習中の条件、曲線、重み、下限）
+2026-12-20	README.md	a28f5cd0f4c769446aa542dcc1703a3a3a20571c6152e52d2e90197a9d91cec5	63	pha recovery と回復タブの節を通読。CSV は既出で定義済み、用語の変更なし

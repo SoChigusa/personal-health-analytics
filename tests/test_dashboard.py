@@ -21,9 +21,9 @@ def test_dashboard(app, monkeypatch):
     monkeypatch.setitem(sys.modules, "pha.quality", None)
     at.run()
     assert not at.exception
-    assert [t.label for t in at.tabs] == ["概要", "心拍数", "睡眠", "活動", "日次指標"]
+    assert [t.label for t in at.tabs] == ["概要", "心拍数", "睡眠", "回復", "活動", "日次指標"]
     assert any(m.value == "データ品質は未対応" for m in at.info)
-    assert len(at.get("plotly_chart")) == 9
+    assert len(at.get("plotly_chart")) == 16
     at.checkbox[0].check().run()
     assert not at.exception
     at.date_input[0].set_value(
@@ -56,7 +56,7 @@ def test_quality(app, monkeypatch):
     at.run()
     assert not at.exception
     assert "差あり" in at.warning[0].value
-    assert len(at.get("plotly_chart")) == 11
+    assert len(at.get("plotly_chart")) == 18
 
 
 def test_cli(monkeypatch, capsys):
@@ -102,7 +102,7 @@ def test_all_charts(app):
             )
     at.run()
     assert not at.exception
-    assert len(at.get("plotly_chart")) == 13
+    assert len(at.get("plotly_chart")) == 20
 
 
 def test_unique_type_names():
@@ -153,4 +153,8 @@ def test_single_night_with_history(app):
     assert metrics["睡眠時間"].delta == "+0.0"
     assert metrics["規則性"].value
     assert metrics["睡眠構成"].value == ""
-    assert at.expander[-1].label == "スコアの計算方法"
+    assert at.tabs[2].expander[-1].label == "スコアの計算方法"
+    assert at.tabs[3].expander[0].label == "回復スコアの計算方法"
+    assert len(at.tabs[3].metric) == 6
+    assert metrics["回復"].value == ""
+    assert "あと 1 日分" in at.tabs[3].info[0].value
