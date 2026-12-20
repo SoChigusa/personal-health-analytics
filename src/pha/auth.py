@@ -4,6 +4,7 @@ import hashlib
 import json
 import math
 import secrets
+import re
 import sys
 import webbrowser
 from collections.abc import Iterable
@@ -22,6 +23,32 @@ DEFAULT_SCOPES = tuple(
     f"https://www.googleapis.com/auth/googlehealth.{name}.readonly"
     for name in ("activity_and_fitness", "health_metrics_and_measurements", "sleep", "profile")
 )
+GMAIL = "https://www.googleapis.com/auth/gmail.send"
+MAIL_SCOPES = DEFAULT_SCOPES + (GMAIL, "openid", "email")
+
+
+def has_mail_scope(token):
+    scope = token.get("scope")
+    return isinstance(scope, str) and GMAIL in scope.split()
+
+
+def verified_email(jwt):
+    # Only for id_token received directly over TLS from Google's pinned token
+    # endpoint (no redirects). We therefore omit separate signature verification.
+    if not isinstance(jwt, str):
+        return None
+    try:
+        header, payload, signature = jwt.split(".")
+        claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+    except ValueError:
+        return None
+    if header and signature and isinstance(claims, dict) and claims.get("email_verified") is True:
+        address = claims.get("email")
+        if isinstance(address, str) and re.fullmatch(r"[a-zA-Z0-9._%+'-]+@[a-zA-Z0-9.-]+", address):
+            return address
+    return None
+
+
 _RELOGIN = "pha auth login で再ログインしてください。"
 
 
@@ -88,6 +115,8 @@ def _authorization(cfg, redirect_uri, scopes):
         prompt="consent", code_challenge_method="S256",
         code_challenge=base64.urlsafe_b64encode(digest).decode().rstrip("="),
     )
+    if has_mail_scope(params):
+        params["include_granted_scopes"] = "true"
     return cfg["auth_uri"] + "?" + urlencode(params), pending
 
 
@@ -134,6 +163,17 @@ def _exchange(paths, form, previous, session=None):
         expiry=expiry.isoformat(), scope=body.get("scope", previous.get("scope", "不明")),
         token_type=body.get("token_type", previous.get("token_type", "Bearer")),
     )
+    if form["grant_type"] == "refresh_token":
+        for key in ("email", "refresh_expiry"):
+            if key in previous:
+                token[key] = previous[key]
+    if "id_token" in body:
+        token.pop("email", None)
+        if address := verified_email(body["id_token"]):
+            token["email"] = address
+    lifetime = body.get("refresh_token_expires_in")
+    if isinstance(lifetime, int) and 0 < lifetime < 10**11:
+        token["refresh_expiry"] = (datetime.now(UTC) + timedelta(seconds=lifetime)).isoformat()
     if not token["refresh_token"]:
         raise AuthError("更新用トークンがありません。" + _RELOGIN)
     if not all(isinstance(v, str) and v for v in token.values()):
@@ -169,7 +209,7 @@ def logout(paths):
     (paths.secrets_dir / "token.json").unlink(missing_ok=True)
 
 
-def _loopback(paths, cfg, timeout, show=None):
+def _loopback(paths, cfg, timeout, show=None, scopes=DEFAULT_SCOPES):
     if not math.isfinite(timeout) or timeout <= 0:
         raise AuthError("--timeout には正の秒数を指定してください。")
     error = None
@@ -203,7 +243,7 @@ def _loopback(paths, cfg, timeout, show=None):
 
     with HTTPServer(("127.0.0.1", 0), Callback) as server:
         redirect_uri = f"http://127.0.0.1:{server.server_port}/"
-        url, pending = _authorization(cfg, redirect_uri, DEFAULT_SCOPES)
+        url, pending = _authorization(cfg, redirect_uri, scopes)
         if show:
             show(url)
         else:
@@ -222,7 +262,7 @@ def _loopback(paths, cfg, timeout, show=None):
             raise error
 
 
-def get_access_token(paths: Paths, session: requests.Session | None = None) -> str:
+def current_token(paths: Paths, session: requests.Session | None = None) -> dict:
     token = _read(paths.secrets_dir / "token.json", "access_token", "refresh_token", "expiry")
     try:
         expiry = datetime.fromisoformat(token["expiry"])
@@ -232,7 +272,11 @@ def get_access_token(paths: Paths, session: requests.Session | None = None) -> s
     if refresh:
         form = dict(grant_type="refresh_token", refresh_token=token["refresh_token"])
         token = _exchange(paths, form, token, session)
-    return token["access_token"]
+    return token
+
+
+def get_access_token(paths: Paths, session=None) -> str:
+    return current_token(paths, session)["access_token"]
 
 
 def _run(args) -> int:
@@ -240,13 +284,14 @@ def _run(args) -> int:
     path = paths.secrets_dir / "token.json"
     try:
         if args.action == "login":
+            scopes = MAIL_SCOPES if args.with_mail else DEFAULT_SCOPES
             if not (args.manual or args.no_wait):
                 cfg = _client(paths)
                 if not cfg["is_web"]:
-                    _loopback(paths, cfg, args.timeout)
+                    _loopback(paths, cfg, args.timeout, scopes=scopes)
                     return 0
                 print("ウェブ アプリケーション用のため、貼り付け方式に切り替えます。")
-            print(start_login(paths))
+            print(start_login(paths, scopes))
             if args.no_wait:
                 return 0
             complete_login(paths, input("転送先 URL または認可コードを貼り付けてください > "))
@@ -273,6 +318,7 @@ def register(subparsers) -> None:
     parser.set_defaults(handler=_run)
     commands = parser.add_subparsers(dest="action", required=True)
     login = commands.add_parser("login")
+    login.add_argument("--with-mail", action="store_true", help="本人宛てのメール送信権限を追加")
     login.add_argument("--manual", action="store_true", help="転送先を手動で貼り付ける")
     login.add_argument("--timeout", type=float, default=300, help="転送を待つ秒数（既定 300）")
     login.add_argument("--no-wait", action="store_true")

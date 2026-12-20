@@ -65,7 +65,7 @@ def test_settings_first_run(paths, monkeypatch):
     at = testing.AppTest.from_file(str(dashboard.APP), default_timeout=20).run()
     assert not at.exception and not at.error
     assert at.tabs[-1].label == "設定"
-    assert len(at.tabs[-1].subheader) == 6
+    assert len(at.tabs[-1].subheader) == 7
     assert at.sidebar.button[0].label == "今すぐ同期"
 
 

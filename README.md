@@ -323,6 +323,8 @@ pha schedule status
 
 毎朝 `pha daily` が差分同期、日次レポートの作成、生活習慣の提案の更新を行い、新しい起床日の結果を通知します。既定では月曜日に週次レポートも作ります。macOS では必要に応じて `brew install terminal-notifier` で通知用のツールを追加できます。
 
+「設定」の「メール」で、本人の Gmail から本人宛てに日次・週次レポートを送れます。既定では無効です。[メールの設定手順](docs/scheduling.md#メールで受け取る)に沿って Gmail API を有効にし、`pha auth login --with-mail` で再サインインしてから `pha mail enable` を実行します。停止には `pha mail disable` を使います。
+
 以前の手順で6時間ごとの同期を登録した方は、二重実行を避けるため、cron の `pha sync` の行または Windows の `PersonalHealthSync` を削除してください。削除方法や通知の設定、実行結果の見方は[定期実行と通知](docs/scheduling.md)を参照してください。
 
 #### 更新トークンの失効

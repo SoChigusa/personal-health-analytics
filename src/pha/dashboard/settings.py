@@ -10,7 +10,7 @@ import sys
 
 import streamlit as st
 
-from pha import __version__, auth, events, fmt, ingest, schedule
+from pha import __version__, auth, events, fmt, ingest, mail, schedule
 from pha.labels import NAMES
 from pha.schema import DB_FILENAME
 from pha.resources import local_zone
@@ -95,6 +95,40 @@ def account(paths):
         st.error("サインインできませんでした。設定ファイルと許可を確認し、時間切れの場合はやり直してください。")
 
 
+def email_settings(paths):
+    st.subheader("メール")
+    token = mail.identity(paths)
+    try:
+        cfg = mail.settings(paths)
+        st.text("自動送信 " + ("有効" if cfg["enabled"] else "無効"))
+        st.text("宛先 " + token.get("email", "未取得"))
+        st.text("gmail.send " + ("許可あり" if auth.has_mail_scope(token) else "許可なし"))
+        if not mail.ready(token):
+            st.info(mail.LOGIN)
+        elif cfg["enabled"] and cfg.get("account") != token["email"]:
+            st.warning("アカウントが変わったため送信を停止しています。設定を保存し直してください。")
+        if st.button("メール送信の権限を追加してサインイン"):
+            st.session_state.login_url = auth.start_login(paths, auth.MAIL_SCOPES)
+            st.rerun()
+        with st.form("mail"):
+            for key, label in (("daily", "日次レポート"), ("weekly", "週次レポート"),
+                               ("expiry", "期限切れのお知らせ（期限が分かる場合に事前通知）")):
+                cfg[key] = st.checkbox(label, value=cfg[key])
+            cfg["dashboard_url"] = st.text_input("ダッシュボードの URL", cfg["dashboard_url"])
+            enable = st.form_submit_button("保存して有効化", disabled=not mail.ready(token))
+            disable = st.form_submit_button("無効化")
+            if enable or disable:
+                mail.save(paths, dict(cfg, enabled=enable))
+                refresh("メール設定を保存しました。")
+        if st.button("テストメールを送る", disabled=not mail.ready(token)):
+            mail.send_test(paths)
+            st.success("テストメールを送信しました。")
+    except mail.MailError as exc:
+        st.error(str(exc))
+    except auth.AuthError:
+        st.error("サインイン用ファイルとメール設定を確認してください。")
+
+
 def ai(paths):
     from pha import llm
 
@@ -176,7 +210,7 @@ def routine(paths):
             refresh(output)
     st.subheader("毎朝の処理を今すぐ実行")
     sync = st.checkbox("同期を含める", True)
-    notify = st.checkbox("通知する", True)
+    notify = st.checkbox("デスクトップに通知する", True)
     st.caption("上で選んだ週次レポートの設定を使います。AI への送信はありません。")
     if st.button("毎朝の処理を今すぐ実行"):
         with st.spinner("毎朝の処理を実行中…"):
@@ -206,7 +240,7 @@ def transfer(paths):
 def render(paths, available=True):
     if message := st.session_state.pop("notice", None):
         st.text(message)
-    for section in [account, ai, routine, transfer]:
+    for section in [account, ai, email_settings, routine, transfer]:
         if not available and section in (ai, routine):
             continue
         try:

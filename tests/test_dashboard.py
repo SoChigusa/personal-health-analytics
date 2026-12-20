@@ -21,6 +21,7 @@ def test_dashboard(app, monkeypatch):
     monkeypatch.setitem(sys.modules, "pha.quality", None)
     at.run()
     assert not at.exception
+    assert any(b.label == "テストメールを送る" for b in at.button)
     assert [t.label for t in at.tabs] == [
         "概要",
         "心拍数",

@@ -23,3 +23,6 @@ date	document	sha256	scan_candidates	summary
 2026-12-20	docs/reports.md	dd7e6b505cce8dd7f696aee1600b6553df88726e7dc9ff528716dac568afdfba	31	画面からの有効化とキーチェーン方式の説明を通読。キーの保存手順を、実際に動作を確かめた pbpaste 方式に差し替え、128文字の切り捨ての注意と既定の項目名を追記
 2026-12-20	README.md	c8c1442d204e823de03c180fbe9bf419cb6009cb9e6375b4a38e6ed661d9d540	71	画面でのサインイン・同期の手順と設定タブの行を通読し、画面と照合（待ち受け2分、貼り付け方式、CSV の重複除外）
 2026-12-20	docs/scheduling.md	7115e69e99cfd0434160c74f777e6fbf3621c88b44907a2243c0a3cd3f656dcd	11	画面からの登録・即時実行の節を通読し、設定タブの表示と照合
+2026-12-20	docs/scheduling.md	1b9795b08732e0353bb63b31e76554b91cbdc7ff007793eee6006dd5c0d5a63f	19	メールの節を通読しコードと照合（追加サインイン、送る条件、週次の同梱、終了コード、パスワード変更での失効）。用語を確認
+2026-12-20	docs/privacy-policy.md	836171b6bac260edc49dd1cbc2222afc1a8859069c0e50b4332c43263dd7aa0d	78	Gmail の送信権限と openid/email の追記を通読。受信メールを読まないこと、本人宛てのみ、既定で無効をコードと照合
+2026-12-20	README.md	5e1cf534bfde2386ce4ee3150960e95dbabf7a40a39b7d24e5063ac656c6ddc7	72	メール設定への案内1段落を通読。リンク先の節名を確認
