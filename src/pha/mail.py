@@ -11,9 +11,10 @@ import requests
 
 from . import auth, report
 from .config import get_paths
+from .dashboard.access import access_key, local_url
 
 DEFAULT = dict(enabled=False, daily=True, weekly=True, expiry=False,
-               dashboard_url="http://localhost:8501")
+               mobile=False, mobile_url="", dashboard_url="http://localhost:8501")
 LOGIN = "メール送信を使うには再サインインが必要です。pha auth login --with-mail"
 ENDPOINT = "https://gmail.googleapis.com/gmail/v1/users/me/messages/send"
 
@@ -47,6 +48,8 @@ def save(paths, cfg):
         if not ready(token):
             raise MailError(LOGIN)
         validate_url(cfg["dashboard_url"])
+        if cfg.get("mobile_url"):
+            validate_url(cfg["mobile_url"])
         cfg = dict(cfg, account=token["email"])
     paths.secrets_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     auth._save(paths.secrets_dir / "mail.json", cfg)
@@ -59,7 +62,33 @@ def validate_url(url):
         raise MailError("ダッシュボードの URL を確認してください。")
 
 
-def content(summary, weekly, cfg, warning):
+def record_link(paths, cfg, day):
+    base = cfg["dashboard_url"]
+    if cfg.get("mobile"):
+        base = cfg.get("mobile_url") or local_url()
+    validate_url(base)
+    link = f"{base}?view=record&date={day - timedelta(days=1)}"
+    if cfg.get("mobile"):
+        link += "&key=" + access_key(paths or get_paths())
+    return link
+
+
+def compact(md):
+    lines = []
+    for line in md.splitlines():
+        if line.startswith("|") and line.count("|") in (7, 10):
+            cells = line.strip("|").split("|")
+            if len(cells) == 9:
+                if cells[0].strip() == "指標":
+                    lines.extend(["基準は前7日です。", "", "| 指標 | 値 | 基準 | 差 |"])
+                    continue
+                cells = [cells[i] for i in (0, 1, 3, 5)]
+            line = "|" + "|".join(cells[:4]) + "|"
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def content(summary, weekly, cfg, warning, paths=None):
     day = date.fromisoformat(summary["date"])
     subject = f"健康レポート {day.month}/{day.day}"
     sections = []
@@ -84,22 +113,26 @@ def content(summary, weekly, cfg, warning):
         sections[0] = lead + "\n\n" + title + body
     if warning:
         sections.append(warning)
-    validate_url(cfg["dashboard_url"])
-    link = f"{cfg['dashboard_url']}?view=record&date={day - timedelta(days=1)}"
+    link = record_link(paths, cfg, day)
     label = "前日の記録を入力する"
-    md = "\n\n".join(sections)
+    md = compact("\n\n".join(sections))
     html = report.render_html(md).split("<body>", 1)[1].split("</body>", 1)[0]
     for tag, style in {
-        "table": "width:100%;border-collapse:collapse;font-size:13px;word-break:break-all",
+        "table": "width:100%;border-collapse:collapse;font-size:13px;word-break:normal",
         "th": "background:#e5f4ef;padding:3px",
-        "td": "border:1px solid #bbc;padding:3px",
+        "td": "white-space:nowrap;border:1px solid #bbc;padding:3px",
         "h1": "font-size:21px", "h2": "font-size:18px;color:#17665d",
     }.items():
         html = html.replace(f"<{tag}>", f'<{tag} style="{style}">')
+    button = (f'<p><a href="{escape(link)}" style="display:inline-block;padding:12px;'
+              f'background:#17665d;color:white;text-decoration:none">{label}</a></p>')
+    action = f"{label}\n{link}"
+    if marker:
+        html = html.replace("</ul>", "</ul>" + button, 1)
+        md = md.replace("\n\n", "\n\n" + action + "\n\n", 1)
     html = ('<div style="max-width:600px;margin:auto;color:#193743;font:16px/1.6 sans-serif">'
-            + html + f'<p><a href="{escape(link)}" style="display:inline-block;padding:12px;'
-            f'background:#17665d;color:white;text-decoration:none">{label}</a></p></div>')
-    return subject, md + f"\n\n{label}\n{link}", html
+            + html + button + "</div>")
+    return subject, md + "\n\n" + action, html
 
 
 def message(address, subject, plain, html):
@@ -141,7 +174,7 @@ def deliver(paths, summary, weekly, cfg):
         remaining = datetime.fromisoformat(expiry) - datetime.now(UTC)
         if timedelta() < remaining <= timedelta(days=1):
             warning = "24時間以内に認可が失効します。pha auth login --with-mail で再サインインしてください。"
-    parts = content(summary, weekly, cfg, warning)
+    parts = content(summary, weekly, cfg, warning, paths)
     if not parts:
         return "skipped"
     send(paths, parts, cfg.get("account", ""))
@@ -149,7 +182,15 @@ def deliver(paths, summary, weekly, cfg):
 
 
 def send_test(paths):
-    send(paths, ("健康レポートのテスト", "テストメールです。", "<p>テストメールです。</p>"))
+    cfg = settings(paths) if paths else DEFAULT
+    plain = "テストメールです。"
+    html = f"<p>{plain}</p>"
+    if cfg["mobile"]:
+        from .resources import local_zone
+        link = record_link(paths, cfg, datetime.now(local_zone()).date())
+        plain += "\n" + link
+        html += f'<a href="{escape(link)}">前日の記録を入力する</a>'
+    send(paths, ("健康レポートのテスト", plain, html), cfg.get("account") if cfg["mobile"] else None)
 
 
 def _run(args):

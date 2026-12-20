@@ -13,7 +13,7 @@ import streamlit as st
 
 from pha import baseline, events, fmt, plot, recovery, sleep_score
 from pha.config import get_paths
-from pha.dashboard import settings
+from pha.dashboard import settings, record
 from pha.dashboard import recovery_view as rv
 from pha.dashboard import sleep_view as sv
 from pha.labels import HR, LABELS, NAMES, WEAR_NOTE
@@ -479,6 +479,8 @@ def records(key):
                 amount,
                 note,
             )
+    if st.button("前日の記録をまとめて入力", type="tertiary"):
+        record.navigate(True)
     st.subheader("直近30日の記録")
     with connect(key) as db:
         rows = events.list_events(db, today - timedelta(days=29), today)
@@ -755,8 +757,12 @@ def explanation(paths, summary, kind):
 
 
 def main():
-    st.set_page_config(page_title="健康データ", layout="wide")
+    mobile = st.query_params.get("view") == "record"
+    st.set_page_config(page_title="健康データ", layout="centered" if mobile else "wide")
+    record.authorize(get_paths())
     path = (get_paths().db_dir / DB_FILENAME).resolve()
+    if mobile:
+        return record.render(path)
     st.sidebar.caption(f"保存先　{path}")
     paths = get_paths()
     if quality is not None:

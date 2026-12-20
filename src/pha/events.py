@@ -32,6 +32,7 @@ KINDS = {
     "travel": Kind("移動・時差", None, False),
     "illness": Kind("体調不良", None, False),
     "stress": Kind("ストレス", "点", True),
+    "note": Kind("メモ", None, False),
     "custom": Kind("その他", None, False),
 }
 FIELDS = ("kind", "date", "time", "utc_offset", "amount", "unit", "note", "created_utc")
@@ -61,19 +62,20 @@ def _values(kind, date, time, amount, note):
     return kind, _date(date), time, amount, note or None
 
 
-def add_event(conn, kind, date, time=None, amount=None, note=None, zone=None):
+def add_event(conn, kind, date, time=None, amount=None, note=None, zone=None, *, _batch=False):
     kind, day, time, amount, note = _values(kind, date, time, amount, note)
     now = datetime.now(UTC)
-    offset = now.astimezone(zone or local_zone()).utcoffset()
-    with conn:
+    measured = datetime.fromisoformat(f"{day}T{time or '12:00'}")
+    offset = measured.replace(tzinfo=zone or local_zone()).utcoffset()
+    with nullcontext() if _batch else conn:
         return conn.execute(INSERT, (
             kind, day, time, f"{int(offset.total_seconds())}s", amount,
             KINDS[kind].unit, note, now.isoformat().replace("+00:00", "Z"),
         )).lastrowid
 
 
-def remove_event(conn, id):
-    with conn:
+def remove_event(conn, id, *, _batch=False):
+    with nullcontext() if _batch else conn:
         if not conn.execute("DELETE FROM events WHERE id=?", (id,)).rowcount:
             raise ValueError("指定されたIDは存在しません")
 
@@ -207,3 +209,23 @@ def register(subparsers):
     for action in ("export", "import"):
         commands.add_parser(action).add_argument("path", type=Path)
     commands.add_parser("kinds")
+
+
+def replace_events(conn, day, changes):
+    """Replace specified kinds atomically. None clears a kind."""
+    if set(changes) - (KINDS.keys() - {"custom"}):
+        raise ValueError("置き換えられない種類です")
+    with conn:
+        if not conn.in_transaction:
+            conn.execute("BEGIN IMMEDIATE")
+        offsets = {}
+        for row in list_events(conn, day, day).itertuples():
+            if row.kind in changes:
+                offsets[row.kind, None if pd.isna(row.time) else row.time] = row.utc_offset
+                remove_event(conn, row.id, _batch=True)
+        for kind, values in changes.items():
+            if values is not None:
+                ident = add_event(conn, kind, day, **values, _batch=True)
+                offset = offsets.get((kind, values.get("time")))
+                if offset is not None:
+                    conn.execute("UPDATE events SET utc_offset=? WHERE id=?", (offset, ident))

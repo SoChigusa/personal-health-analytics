@@ -11,6 +11,7 @@ import sys
 import streamlit as st
 
 from pha import __version__, auth, events, fmt, ingest, mail, schedule
+from pha.dashboard.access import access_key, local_url
 from pha.labels import NAMES
 from pha.schema import DB_FILENAME
 from pha.resources import local_zone
@@ -110,11 +111,21 @@ def email_settings(paths):
         if st.button("メール送信の権限を追加してサインイン"):
             st.session_state.login_url = auth.start_login(paths, auth.MAIL_SCOPES)
             st.rerun()
+        st.caption("同じ Wi-Fi の機器から開けます。外出先では使えません。通信は暗号化されません。鍵付きリンクを他人に転送しないでください。macOS のファイアウォールが受信許可を求める場合があります。")
+        if os.getenv("PHA_DASHBOARD_LAN") == "1":
+            base = (cfg.get("mobile_url") or local_url()).rstrip("/")
+            st.text("ブックマーク用のアドレス（スマホと Mac のブラウザで登録してください）")
+            st.code(f"{base}/?key={access_key(paths)}", language=None)
+        if st.button("アクセス鍵を再生成"):
+            st.session_state.dashboard_key = access_key(paths, rotate=True)
+            st.success("古いリンクは無効になりました。")
         with st.form("mail"):
             for key, label in (("daily", "日次レポート"), ("weekly", "週次レポート"),
                                ("expiry", "期限切れのお知らせ（期限が分かる場合に事前通知）")):
                 cfg[key] = st.checkbox(label, value=cfg[key])
             cfg["dashboard_url"] = st.text_input("ダッシュボードの URL", cfg["dashboard_url"])
+            cfg["mobile"] = st.checkbox("スマホから記録する（家の Wi-Fi）", cfg["mobile"])
+            cfg["mobile_url"] = st.text_input("スマホ用の URL（空欄なら自動）", cfg["mobile_url"], placeholder=local_url())
             enable = st.form_submit_button("保存して有効化", disabled=not mail.ready(token))
             disable = st.form_submit_button("無効化")
             if enable or disable:
@@ -208,6 +219,15 @@ def routine(paths):
             st.error("登録を変更できません。定期実行のサービスと権限を確認してください。")
         else:
             refresh(output)
+    st.write("ダッシュボードを常に起動（家の Wi-Fi から記録）")
+    st.caption("同じ Wi-Fi 内でのみ使用してください。macOS で受信許可を求められることがあります。手動起動中の同じポートは登録後に停止してください。")
+    for action, label in (("install", "常時起動を登録"), ("uninstall", "常時起動を解除")):
+        if st.button(label, disabled=demo):
+            code, output, _ = schedule.execute(Namespace(action=action, dashboard=True, dry_run=False))
+            if code:
+                st.error("常時起動の設定を変更できません。")
+            else:
+                refresh(output)
     st.subheader("毎朝の処理を今すぐ実行")
     sync = st.checkbox("同期を含める", True)
     notify = st.checkbox("デスクトップに通知する", True)

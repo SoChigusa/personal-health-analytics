@@ -56,3 +56,15 @@ def test_switch_account(monkeypatch):
     with pytest.raises(mail.MailError):
         mail.send(None, ("subject", "plain", "html"), "other@example.org")
     post.assert_not_called()
+
+
+def test_mobile_content(monkeypatch):
+    monkeypatch.setattr(mail, "access_key", lambda p: "example")
+    monkeypatch.setattr(mail, "local_url", lambda: "http://test.local:8501")
+    monkeypatch.setattr(mail.report, "render_markdown", lambda s:
+        "# 日次\n\n## 要約\n- 一\n\n| 指標 | 値 | 基準 | 差 | 基準の日数 | z |\n|---|---|---|---|---|---|\n| a | 29.8ms | b | c | d | e |")
+    sample = dict(date="2026-12-20", sleep=dict(score=86), recovery=dict(score=62))
+    _, plain, html = mail.content(sample, None, dict(mail.DEFAULT, mobile=True), "")
+    assert html.count("test.local:8501?view=record&amp;date=2026-12-19&amp;key=example") == 2
+    assert html.count("<th ") == 4 and "基準の日数" not in plain
+    assert "white-space:nowrap" in html

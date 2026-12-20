@@ -1,11 +1,11 @@
 # プライバシー ポリシー
 
 対象：Personal Health Analytics（以下「本アプリ」）
-最終更新：2026年12月20日（メール送信について追記）
+最終更新：2026年12月20日（家庭内ネットワークでの利用について追記）
 
 ## English summary
 
-Personal Health Analytics is a personal, non-commercial tool that runs only on the user's own computer. It reads the user's own data from the Google Health API with read-only access and stores it locally. The developer does not operate any server and does not receive, collect, sell or share any user data. Optional Gmail delivery uses openid and email to identify the verified address and gmail.send to send reports only from the user to themselves. It never reads inbox messages. Data is sent to an artificial intelligence (AI) provider only when the user explicitly enables an optional AI explanation feature, and then only aggregated daily or weekly values are sent to the AI service the user chooses. Access can be revoked at any time from the Google Account permissions page.
+Personal Health Analytics is a personal, non-commercial tool that runs only on the user's own computer. It reads the user's own data from the Google Health API with read-only access and stores it locally. The developer does not operate any server and does not receive, collect, sell or share any user data. Optional Gmail delivery uses openid and email to identify the verified address and gmail.send to send reports only from the user to themselves. It never reads inbox messages. Data is sent to an artificial intelligence (AI) provider only when the user explicitly enables an optional AI explanation feature, and then only aggregated daily or weekly values are sent to the AI service the user chooses. Home network access is off by default. It requires a secret link and uses unencrypted HTTP (Hypertext Transfer Protocol). Access can be revoked at any time from the Google Account permissions page.
 
 ## 1. 本アプリについて
 
@@ -27,6 +27,8 @@ Google API から受け取ったデータの利用と他のアプリへの転送
 ## 3. 保存場所
 
 取得したデータ、集計結果、レポート、利用者が入力した生活習慣の記録は、利用者のパソコン上の本アプリのフォルダ（既定では `data/` と `output/`）に保存します。サインインに使うトークンもパソコン上（`data/secrets/`）に保存します。メール用に取得したアドレスもトークンと同じ場所に保存します。送信したメールは Gmail にも残ります。手元のファイルを削除しても Gmail のメールは消えません。
+
+家庭内ネットワークでダッシュボードを公開する機能は既定で無効です。有効にすると、同じネットワークの機器からアクセス鍵で保護された健康データと設定を開けます。通信は HTTP（Hypertext Transfer Protocol）で暗号化されないため、鍵や入力内容を第三者に読み取られるおそれがあります。スマホ用のリンクをメールに含める場合、鍵は Gmail にも保存されます。鍵付きリンクを他人に転送しないでください。
 
 ## 4. 外部への送信
 

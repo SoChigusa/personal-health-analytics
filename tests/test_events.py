@@ -97,3 +97,15 @@ def test_cli(paths, monkeypatch, capsys):
     assert run("list", "--days", "1", "--start", DAY) == 1
     assert run("remove", "1") == 0
     assert run("remove", "1") == 1
+
+
+def test_replace(db):
+    events.add_event(db, "custom", DAY, note="test")
+    events.add_event(db, "travel", DAY)
+    for amount in (1, 2):
+        events.replace_events(db, DAY, {"travel": None, "alcohol": dict(amount=amount)})
+    with pytest.raises(ValueError):
+        events.replace_events(db, DAY, {"alcohol": None, "stress": dict(amount=9)})
+    rows = events.list_events(db)
+    assert list(rows.kind) == ["custom", "alcohol"]
+    assert rows.amount.iloc[-1] == 2
