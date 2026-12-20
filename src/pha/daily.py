@@ -1,0 +1,166 @@
+"""Run the morning routine without sending data to an LLM."""
+import argparse
+from contextlib import closing
+from datetime import UTC, datetime
+import json
+import os
+
+from . import anomaly, auth, fetch, ingest, notify, report, resources, suggest, sync
+from .config import get_paths
+
+LOGIN = "再ログインが必要です：pha auth login を実行してください"
+LABELS = dict(sync="差分同期", daily="日次レポート", weekly="週次レポート",
+              suggest="提案の更新", notify="通知")
+STATUS = dict(success="成功", failed="失敗", skipped="省略", auth_error=LOGIN)
+
+
+def _sync(paths, zone):
+    args = argparse.Namespace(types=fetch.DEFAULT_TYPES, initial_days=30,
+                              no_rollup=False, full=False, dry_run=False)
+    errors = []
+
+    def record(exc):
+        errors.append(getattr(exc, "status_code", None) == 401 or
+                      isinstance(exc, auth.AuthError) and
+                      any(s in str(exc) for s in ("再ログイン", "認可が無効", "invalid_grant")))
+
+    try:
+        code = sync.run_sync(args, paths, zone, lambda p: lambda: auth.get_access_token(p),
+                             emit=lambda *args: None, on_error=record)
+    except Exception as exc:
+        record(exc)
+        code = 1
+    if code == 2 or any(errors):
+        return "auth_error"
+    return "failed" if code or errors else "success"
+
+
+def _report(paths, kind):
+    summarize = report.daily_summary if kind == "daily" else report.weekly_summary
+    with closing(ingest.connect(paths)) as conn:
+        summary = summarize(conn)
+    if summary.get("error") or not summary["date"]:
+        raise ValueError("睡眠記録なし")
+    target = paths.output_dir / "reports" / f"{kind}-{summary['date']}.html"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    md = report.render_markdown(summary, kind)
+    target.with_suffix(".md").write_text(md, encoding="utf-8")
+    target.write_text(report.render_html(md), encoding="utf-8")
+    return summary, target
+
+
+def _message(summary, count):
+    scores = []
+    for key, label in (("sleep", "睡眠"), ("recovery", "回復")):
+        score = summary[key]["score"]
+        if score is not None:
+            scores.append(f"{label} {score:.0f}点")
+    parts = ["・".join(scores) or "日次レポートを作成しました"]
+    changes = {}
+    for event in summary["anomalies"]:  # daily_summary filters by wake date.
+        for key, item in event["values"].items():
+            direction = "高め" if item["z"] > 0 else "低め"
+            changes[key] = f"{anomaly.NAMES[key]}が{direction}"
+    if changes:
+        parts.append("普段より：" + "、".join(list(changes.values())[:2]))
+    if count:
+        parts.append(f"新しい提案 {count}件")
+    return "。".join(parts)
+
+
+def _run(args):
+    zone = resources.local_zone()
+    now = datetime.now(UTC)
+    today = now.astimezone(zone).date()
+    weekly = args.weekly == "always" or (args.weekly == "auto" and today.weekday() == 0)
+    enabled = dict(sync=not args.no_sync, daily=True, weekly=weekly, suggest=True,
+                   notify=not args.no_notify and os.getenv("PHA_NOTIFY") != "0")
+    if args.dry_run:
+        for key, label in LABELS.items():
+            print(label, "実行予定" if enabled[key] else "省略")
+        return 0
+
+    paths = get_paths()
+    state_path = paths.data_dir / "state" / "daily.json"
+    log = paths.data_dir / "logs" / f"daily-{today:%Y%m%d}.log"
+    results = {}
+    state = dict(last_run_utc=now.isoformat(), stages=results, last_notified_date=None)
+    lines = []
+    try:
+        previous = json.loads(state_path.read_text(encoding="utf-8"))
+        state["last_notified_date"] = previous.get("last_notified_date")
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError, AttributeError):
+        results["read_state"] = "failed"
+        lines.append("前回の状態の読み込み 失敗")
+
+    summary = target = count = None
+    for key, label in LABELS.items():
+        status, detail = "skipped", ""
+        if enabled[key]:
+            try:
+                status = "success"
+                if key == "sync":
+                    status = _sync(paths, zone)
+                elif key in ("daily", "weekly"):
+                    data, path = _report(paths, key)
+                    state[key + "_html"] = str(path)
+                    detail = str(path)
+                    if key == "daily":
+                        summary, target = data, path
+                elif key == "suggest":
+                    with closing(ingest.connect(paths)) as conn:
+                        count = len(suggest.generate(conn))
+                    state["new_suggestions"] = count
+                    detail = f"新規 {count}件"
+                elif key == "notify":
+                    login = results["sync"] == "auth_error"
+                    day = summary["date"] if summary else None
+                    fresh = day and day != state["last_notified_date"]
+                    if login or fresh:
+                        parts = [LOGIN] if login else []
+                        if fresh:
+                            parts.append(_message(summary, count))
+                        if not notify.send(f"健康データ {day or today}", "。".join(parts),
+                                           open_path=target):
+                            status = "failed"
+                        elif fresh:
+                            state["last_notified_date"] = day
+                    else:
+                        status = "skipped"
+                        detail = "まだ新しい睡眠データがありません" if day else "日次レポートなし"
+            except Exception:
+                # Never persist exception text from network or database operations.
+                status = "failed"
+        results[key] = status
+        lines.append(f"{label} {STATUS[status]} {detail}".rstrip())
+
+    try:
+        log.parent.mkdir(parents=True, exist_ok=True)
+        with log.open("a", encoding="utf-8") as stream:
+            for line in lines:
+                stream.write(f"{now.isoformat()} {line}\n")
+    except OSError:
+        results["log"] = "failed"
+        lines.append("ログ保存 失敗")
+    try:
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = state_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(state_path)
+        lines.append("状態保存 成功")
+    except OSError:
+        results["state"] = "failed"
+        lines.append("状態保存 失敗")
+    print(*lines, sep="\n")
+    return 2 if results["sync"] == "auth_error" else int("failed" in results.values())
+
+
+def register(subparsers):
+    parser = subparsers.add_parser("daily", help="朝の同期・レポート作成・提案更新・通知")
+    parser.add_argument("--no-sync", action="store_true")
+    parser.add_argument("--no-notify", action="store_true")
+    parser.add_argument("--weekly", choices=("auto", "always", "never"), default="auto")
+    parser.add_argument("--dry-run", action="store_true")
+    parser.set_defaults(handler=_run)
