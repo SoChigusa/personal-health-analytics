@@ -135,3 +135,23 @@ def test_ai_controls(paths, monkeypatch):
     button("無効にする").click().run()
     assert not llm.is_enabled(paths)
     assert not at.exception and not at.error
+
+
+def test_mail_login_shows_next_to_button(paths, monkeypatch):
+    import json
+    testing = pytest.importorskip("streamlit.testing.v1")
+    monkeypatch.setattr(schedule, "execute", lambda args: (0, "未登録", ""))
+    paths.secrets_dir.mkdir(parents=True, exist_ok=True)
+    (paths.secrets_dir / "client_secret.json").write_text(json.dumps({"installed": {
+        "client_id": "id", "client_secret": "s", "auth_uri": "https://accounts.google.com/o/oauth2/auth",
+        "token_uri": "https://oauth2.googleapis.com/token", "redirect_uris": ["http://localhost"]}}))
+    seen = {}
+    monkeypatch.setattr(auth, "start_login", lambda p, scopes=auth.DEFAULT_SCOPES: seen.setdefault("start", scopes) and "https://accounts.google.com/x")
+    monkeypatch.setattr(auth, "_loopback", lambda *a, scopes=None, **k: seen.setdefault("wait", scopes))
+    at = testing.AppTest.from_file(str(dashboard.APP), default_timeout=20).run()
+    next(b for b in at.tabs[-1].button if b.label == "メール送信の権限を追加してサインイン").click().run()
+    assert seen["start"] == auth.MAIL_SCOPES
+    waits = [b for b in at.tabs[-1].button if b.label == "ブラウザでの許可を待ち受ける"]
+    assert len(waits) == 1  # shown once, in the mail section
+    waits[0].click().run()
+    assert seen["wait"] == auth.MAIL_SCOPES

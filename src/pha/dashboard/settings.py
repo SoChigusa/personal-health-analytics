@@ -63,7 +63,7 @@ def account(paths):
         confirm = st.checkbox("保存したトークンを削除する")
         if st.button("サインアウト", disabled=not confirm):
             auth.logout(paths)
-            st.session_state.pop("login_url", None)
+            st.session_state.pop("login", None)
             refresh("サインアウトしました。")
     else:
         st.text("未サインイン")
@@ -76,24 +76,33 @@ def account(paths):
     try:
         cfg = auth._client(paths)
         if st.button("サインイン"):
-            st.session_state.login_url = auth.start_login(paths)
-        if "login_url" in st.session_state:
-            st.link_button("Google で許可する（新しいタブ）", st.session_state.login_url)
-            with st.form("callback", clear_on_submit=True):
-                url = st.text_input("許可後の転送先 URL（ページが開かなくてもアドレスをコピー）", type="password")
-                if st.form_submit_button("完了"):
-                    auth.complete_login(paths, url)
-                    del st.session_state.login_url
-                    st.session_state.pop("sync_result", None)
-                    refresh("サインインしました。")
-        if not cfg["is_web"] and st.button("ブラウザでの許可を待ち受ける"):
-            with st.spinner(f"ブラウザで許可してください（最長{fmt.duration(2)}）"):
-                auth._loopback(paths, cfg, 120, lambda url: st.link_button("Google を開く", url))
-            st.session_state.pop("login_url", None)
-            st.session_state.pop("sync_result", None)
-            refresh("サインインしました。")
+            st.session_state.login = ("account", auth.start_login(paths))
+        login_flow(paths, cfg, "account", auth.DEFAULT_SCOPES)
     except (auth.AuthError, OSError, ValueError):
         st.error("サインインできませんでした。設定ファイルと許可を確認し、時間切れの場合はやり直してください。")
+
+
+def login_flow(paths, cfg, place, scopes):
+    """Show the link and both ways to finish, next to the button that started it."""
+    pending = st.session_state.get("login")
+    if not pending or pending[0] != place:
+        return
+    st.link_button("Google で許可する（新しいタブ）", pending[1])
+    with st.form(f"callback_{place}", clear_on_submit=True):
+        url = st.text_input("許可後の転送先 URL（ページが開かなくてもアドレスをコピー）", type="password")
+        if st.form_submit_button("完了"):
+            auth.complete_login(paths, url)
+            finished()
+    if not cfg["is_web"] and st.button("ブラウザでの許可を待ち受ける", key=f"wait_{place}"):
+        with st.spinner(f"ブラウザで許可してください（最長{fmt.duration(2)}）"):
+            auth._loopback(paths, cfg, 120, lambda url: st.link_button("Google を開く", url), scopes=scopes)
+        finished()
+
+
+def finished():
+    st.session_state.pop("login", None)
+    st.session_state.pop("sync_result", None)
+    refresh("サインインしました。")
 
 
 def email_settings(paths):
@@ -109,8 +118,12 @@ def email_settings(paths):
         elif cfg["enabled"] and cfg.get("account") != token["email"]:
             st.warning("アカウントが変わったため送信を停止しています。設定を保存し直してください。")
         if st.button("メール送信の権限を追加してサインイン"):
-            st.session_state.login_url = auth.start_login(paths, auth.MAIL_SCOPES)
-            st.rerun()
+            st.session_state.login = ("mail", auth.start_login(paths, auth.MAIL_SCOPES))
+        try:
+            if st.session_state.get("login", ("",))[0] == "mail":
+                login_flow(paths, auth._client(paths), "mail", auth.MAIL_SCOPES)
+        except (auth.AuthError, OSError, ValueError):
+            st.error("サインインできませんでした。Gmail API の有効化と「データアクセス」の設定を確認し、やり直してください。")
         st.caption("同じ Wi-Fi の機器から開けます。外出先では使えません。通信は暗号化されません。鍵付きリンクを他人に転送しないでください。macOS のファイアウォールが受信許可を求める場合があります。")
         if os.getenv("PHA_DASHBOARD_LAN") == "1":
             base = (cfg.get("mobile_url") or local_url()).rstrip("/")
