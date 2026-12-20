@@ -1,0 +1,49 @@
+# プライバシー ポリシー
+
+対象：Personal Health Analytics（以下「本アプリ」）
+最終更新：2026年12月20日
+
+## English summary
+
+Personal Health Analytics is a personal, non-commercial tool that runs only on the user's own computer. It reads the user's own data from the Google Health API with read-only access and stores it locally. The developer does not operate any server and does not receive, collect, sell or share any user data. Data is sent to a third party only when the user explicitly enables an optional AI explanation feature, and then only aggregated daily or weekly values are sent to the AI service the user chooses. Access can be revoked at any time from the Google Account permissions page.
+
+## 1. 本アプリについて
+
+本アプリは、利用者が自分の Fitbit 機器で記録した健康データを、利用者自身のパソコン上で集計・表示するための個人用の道具です。営利目的ではありません。開発者はサーバーを運用しておらず、利用者のデータを受け取ったり、集めたり、販売・共有したりすることはありません。
+
+## 2. Google から取得するデータ
+
+利用者が Google アカウントでサインインして許可した場合に限り、Google Health API から利用者本人のデータを読み取ります。書き込みや削除は行いません。許可を求める範囲（スコープ）は次の4つで、いずれも読み取り専用です。
+
+| スコープ | 取得する主なデータ |
+|---|---|
+| `googlehealth.activity_and_fitness.readonly` | 歩数、距離、活動による消費エネルギー、運動の記録 |
+| `googlehealth.health_metrics_and_measurements.readonly` | 心拍数、安静時心拍数、心拍変動、血中酸素飽和度（SpO₂）、呼吸数、皮膚温 |
+| `googlehealth.sleep.readonly` | 睡眠の記録と睡眠段階 |
+| `googlehealth.profile.readonly` | プロフィール情報（本アプリの現在の機能では取得していません） |
+
+Google API から受け取ったデータの利用と他のアプリへの転送は、[Google API サービスのユーザーデータに関するポリシー](https://developers.google.com/terms/api-services-user-data-policy)（限定的使用の要件を含む）に従います。取得したデータは、利用者本人に集計結果やグラフを表示する目的にだけ使い、広告には使いません。
+
+## 3. 保存場所
+
+取得したデータ、集計結果、レポート、利用者が入力した生活習慣の記録は、利用者のパソコン上の本アプリのフォルダ（既定では `data/` と `output/`）にだけ保存します。サインインに使うトークンもパソコン上（`data/secrets/`）に保存します。これらを本アプリが外部のサーバーへ自動的に送ることはありません。
+
+## 4. 外部への送信
+
+本アプリが通信する相手は次のとおりです。
+
+- **Google**：サインインと、Google Health API からのデータの取得のため。
+- **利用者が選んだ AI サービス（任意）**：レポートに AI による説明を付ける機能は、既定では無効です。利用者が送信先を選んで同意し、説明を求めたときにだけ、日次または週次の集計値を送ります。測定点ごとの生データ、個人や機器の識別子、位置情報、手入力のメモは送りません。送られたデータは、その AI サービスのプライバシー ポリシーに従って扱われます。手元のパソコンで動く AI を選んだ場合、外部には送信しません。
+
+## 5. データの削除とアクセスの取り消し
+
+- 本アプリのフォルダ内の `data/` と `output/` を削除すると、本アプリが保存したデータはすべて消えます。
+- 本アプリへの Google データのアクセスは、[Google アカウントの「サードパーティ製のアプリとサービス」](https://myaccount.google.com/connections)からいつでも取り消せます。
+
+## 6. 変更
+
+本ポリシーを変更するときは、このページを更新し、最終更新日を改めます。
+
+## 7. 問い合わせ
+
+本アプリの開発者（リポジトリの所有者）まで、[GitHub リポジトリ](https://github.com/SoChigusa/personal-health-analytics)を通じてご連絡ください。

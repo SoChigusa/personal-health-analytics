@@ -18,3 +18,5 @@ date	document	sha256	scan_candidates	summary
 2026-12-20	docs/scheduling.md	72f2177404d5a32cb1b38404cad942a1e0387eb953580ddfd53a23e64a6d08d3	11	通読しコードと照合（週次の曜日判定、終了コード、保存先、status の表示、旧手動登録の検出）。手順の説明文を3行に合わせて修正
 2026-12-20	README.md	d2b08c683a7bf99441df45e78e889ca78fc8832453759b2d793c73b798516803	66	定期実行の節を pha schedule に置き換えた差分を通読。旧手動登録の削除案内、LLM に送らない旨、既知の制約を確認
 2026-12-20	docs/reports.md	d35d7383f80edfd371677f82a2076a7d63cb1e918d00153efbf37a5e1cd7e85f	28	送る内容の説明の差分を通読し、実際の送信内容（--show-payload）と照合。日本語の項目名、表示と同じ表記、記録の範囲とメールを送らない点を確認
+2026-12-20	docs/privacy-policy.md	6890226abe74d459e3b572d7f310f3eefca2c00e63f1f1615c8165eb68bd6808	61	オーケストレーター自身が執筆。保存先、スコープ、送信先、LLM の送信条件、取り消し方法をコードと照合。profile スコープは現機能で未使用と明記
+2026-12-20	README.md	58009edb8ecdd3b031012b4d2d183c62f5acbd1c6fe5cf1e7e5222743c2e878c	68	第9節にプライバシー ポリシーへの案内を1文追加。リンク先を確認
