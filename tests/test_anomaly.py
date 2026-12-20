@@ -107,7 +107,7 @@ def test_merged_shifts():
     row, = detect(df).itertuples()
     assert (row.start_date, row.end_date) == (df.index[7], df.index[-1])
     assert row.magnitude == 4
-    assert "2026-01-08～2026-01-17" in row.message
+    assert row.message.startswith("安静時心拍数の直近7日（測定7日、〜2026-01-17）の中央値が、")
     assert "その前の10日" in row.message and "最大 8" in row.message
 
 

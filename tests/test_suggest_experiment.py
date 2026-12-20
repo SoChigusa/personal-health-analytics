@@ -38,6 +38,8 @@ def test_rules(db, monkeypatch):
     table["last_exercise_end_clock_min"] = 1260
     table["recovery_score"] = 49
     rows = suggest.generate(db, DAY)
+    evidence = {r["rule_id"]: json.loads(r["evidence_json"])["根拠"] for r in rows}
+    assert "標準偏差 64分" in evidence["bedtime_irregular"]
     assert {r["rule_id"] for r in rows} == {
         "sleep_short", "bedtime_irregular", "recovery_low_streak",
         "late_exercise", "candidate_followup"}
@@ -101,3 +103,28 @@ def test_hrv(db, monkeypatch):
     table["hrv"] = 30
     table["hrv_z"] = [0] * 4 + [-2] * 3
     assert "recovery_low_streak" in {r["rule_id"] for r in suggest.generate(db, DAY)}
+
+
+def test_short_history(db, monkeypatch):
+    trial = experiment.plan(db, "散歩", "歩く", "steps", start=DAY, lag=0)
+    table = pd.DataFrame(dict(steps=range(17), low_wear=False, short_night=False),
+                         index=pd.date_range("2026-01-28", periods=17))
+    monkeypatch.setattr(features, "build_features", lambda *args: table)
+    result = experiment.evaluate(db, trial)
+    assert "データは 2026-01-28 からのため、直前の期間は 3 日分しかありません" in result["interpretation"]
+    assert "5日以上" in result["interpretation"]
+
+
+def test_candidate_wording():
+    from types import SimpleNamespace
+
+    c = SimpleNamespace(day=pd.Timestamp(DAY), table=pd.DataFrame(index=[pd.Timestamp(DAY)]))
+    for x, y, lag in suggest.correlate.HYPOTHESES:
+        c.pairs = pd.DataFrame([dict(x=x, y=y, lag=lag, status="candidate",
+                                     description="関連", n=30, rho=.816, q=.02167)])
+        reason = suggest._candidate(c)
+        assert "順位相関 0.82、q値（補正後のp値） 0.022" in reason
+        assert "14日続け、" + ("翌朝" if lag else "同じ朝") in reason
+        assert "移動・体調などの影響が混ざっていないか" in reason
+        if x == "tst_min":
+            assert "就寝を早める" in reason

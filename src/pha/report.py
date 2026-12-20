@@ -16,6 +16,7 @@ from . import (
     events,
     features,
     recovery,
+    resources,
     sleep,
     sleep_score,
 )
@@ -193,6 +194,7 @@ def daily_summary(conn, day=None) -> dict:
         missing.append("recovery_score")
     report["data_quality"].update(
         previous_wear_hours=frame.wear_hours.get(prev),
+        sleep_record_hours=night.time_in_bed_min / 60,
         night_wear_hours=night.time_in_bed_min * night.wear_coverage_pct / 6000,
         night_coverage_pct=night.wear_coverage_pct,
         missing=missing,
@@ -328,7 +330,7 @@ def _daily(lines, s):
                     "—" if m["z"] is None else f"{m['z']:+.1f}",
                 ]
             )
-    _table(lines, ["指標", "値", "基準", "差", "基準の日数", "標準化値 z"], rows)
+    _table(lines, ["指標", "値", "基準", "差", "基準の日数", "普段からの離れ具合（z）"], rows)
     r = s["recovery"]
     lines.append(f"回復スコア {_fmt('recovery_score',r['score'])}")
     for section, weights, names in (
@@ -442,20 +444,27 @@ def render_markdown(summary, kind="daily") -> str:
     (_weekly if weekly else _daily)(lines, s)
     lines.extend(["", "## 逸脱と注意"])
     for a in s["anomalies"]:
-        lines.append(f"- {a['start_date']}～{a['end_date']}　{a['message']}")
+        period = a["start_date"]
+        if period != a["end_date"]:
+            period += "～" + a["end_date"]
+        lines.append(f"- {period}　{a['message']}")
     if not s["anomalies"]:
         lines.append("集計できた範囲で目立つ逸脱はありません。")
     q = s["data_quality"]
-    lines.extend(
-        ["", "## データ品質", f"最終同期（UTC）　{q['last_sync_utc'] or '不明'}"]
-    )
+    sync = pd.to_datetime(q["last_sync_utc"], utc=True, errors="coerce")
+    local = "不明"
+    if pd.notna(sync):
+        local = sync.tz_convert(resources.local_zone()).strftime("%Y-%m-%d %H:%M（現地）")
+    lines.extend(["", "## データ品質", f"最終同期　{local}"])
     if weekly:
         lines.append(
             f"- 装着20時間未満 {q['low_wear_days']}日、装着時間不明 {q['missing_wear_days']}日"
         )
     else:
         lines.append(
-            f"- 推定装着時間　前日 {_fmt('wear_hours',q['previous_wear_hours'])}、前夜 {_fmt('wear_hours',q['night_wear_hours'])}"
+            f"- 推定装着時間　前日 {_fmt('wear_hours',q['previous_wear_hours'])}、"
+            f"睡眠中 {_fmt('wear_hours', q['night_wear_hours'])}"
+            f"（睡眠記録 {_fmt('wear_hours', q['sleep_record_hours'])}のうち）"
         )
         if (q["previous_wear_hours"] or 0) < 20:
             lines.append("- 前日の装着時間が20時間未満または不明です。")

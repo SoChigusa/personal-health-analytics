@@ -61,7 +61,9 @@ def evaluate(conn, id):
     first, last, days, key, lag = row
     begin = date.fromisoformat(first) - timedelta(days=days)
     end = date.fromisoformat(last) + timedelta(days=lag)
-    table = features.build_features(conn, begin, end)
+    history = features.build_features(conn)
+    data_start = history.index.min()
+    table = history.reindex(pd.date_range(begin, end, name="date"))
     # Encode period membership on exposure dates. compare_event checks quality
     # at both ends of the lag and ignores the trailing outcome-only date.
     table["trial_count"] = (table.index >= pd.Timestamp(first)).astype(float)
@@ -83,6 +85,9 @@ def evaluate(conn, id):
     else:
         direction = "高め" if result["difference"] > 0 else "低め"
         message = f"実験期間の中央値は直前より{direction}でした。原因は特定できません。"
+    if pd.notna(data_start) and data_start.date() > begin:
+        message = (f"データは {data_start.date()} からのため、直前の期間は "
+                   f"{result['baseline']['n']} 日分しかありません。" + message)
     result["interpretation"] = message
     with conn:
         conn.execute("UPDATE experiments SET result_json=?,updated_utc=? WHERE id=?",

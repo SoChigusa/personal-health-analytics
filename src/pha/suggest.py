@@ -24,13 +24,13 @@ def _now():
 def _sleep(c):
     values = c.week.tst_min.dropna()
     if len(values) and values.median() < 420:
-        return f"睡眠時間の中央値 {values.median():g}分（{len(values)}夜、420分未満）"
+        return f"睡眠時間の中央値 {values.median():.0f}分（{len(values)}夜、420分未満）"
 
 
 def _bedtime(c):
     values = c.week.onset_local_clock_min.dropna()
     if values.std() > 60:
-        return f"就寝時刻の標準偏差 {values.std():g}分（{len(values)}夜、60分超）"
+        return f"就寝時刻の標準偏差 {values.std():.0f}分（{len(values)}夜、60分超）"
 
 
 def _recovery(c):
@@ -44,7 +44,7 @@ def _recovery(c):
 
 def _association(c, r):
     return (f"{c.table.index.min().date()}〜{c.day.date()}、{r.description}、"
-            f"遅れ{r.lag}日、{r.n}組、順位相関 {r.rho:.3g}、補正後のp値 {r.q:.3g}。"
+            f"遅れ{r.lag}日、{r.n}組、順位相関 {r.rho:.2f}、q値（補正後のp値） {r.q:.3f}。"
             "因果関係は不明です。")
 
 
@@ -60,13 +60,33 @@ def _late(c):
         return reason
 
 
+ACTIONS = {
+    "tst_min": "睡眠時間を長くするために就寝を早める",
+    "deep_pct": "深い睡眠の割合が変わるかを見るために就寝前にくつろぐ時間を設ける",
+    "onset_local_clock_min": "就寝を早める",
+    "azm": "活動量を変えるために散歩の時間を設ける",
+    "exercise_min": "運動時間を少し延ばす",
+    "hr_zone_vigorous_min": "強い運動の時間を短くする",
+    "steps": "歩数を増やすために少し多めに歩く",
+    "last_exercise_end_clock_min": "運動を早めに終える",
+    "midpoint_sd_min": "睡眠の中間時刻のばらつきを減らすために就寝・起床時刻をそろえる",
+    "caffeine_amount": "カフェインの摂取量を減らす",
+    "caffeine_last_clock_min": "最後にカフェインをとる時刻を早める",
+    "alcohol_amount": "飲酒量を減らす",
+    "late_meal_count": "遅い時間の食事を避ける",
+}
+
+
 def _candidate(c):
     for r in c.pairs.itertuples():
         if r.status == "candidate":
-            return (_association(c, r) + "傾向の候補（補正後のp値が0.1未満）。"
-                    f"試しの案：14日間、{correlate.LABELS[r.x]}を記録し、"
-                    f"{r.lag}日後の{correlate.LABELS[r.y]}を直前14日間と比較する"
-                    f"（--outcome {r.y} --lag {r.lag}）。")
+            morning = "翌朝" if r.lag else "同じ朝"
+            outcome = correlate.LABELS[r.y].split("（")[0]
+            return (_association(c, r) + "傾向の候補（q値（補正後のp値）が0.1未満）。"
+                    f"試しの案：{ACTIONS[r.x]}日を14日続け、"
+                    f"{morning}の{outcome}を直前14日と比べる"
+                    f"（--outcome {r.y} --lag {r.lag}）。"
+                    "移動・体調などの影響が混ざっていないかを記録で確かめてから計画してください。")
 
 
 def _log(c):

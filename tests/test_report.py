@@ -101,3 +101,18 @@ def test_unmodified_demo(tmp_path):
             lead = report.render_markdown(s, kind).split("## 要約")[1].split("##")[0]
             assert lead.count("差 ") == 3
             assert "—" not in lead
+
+
+def test_daily_display(db, monkeypatch):
+    monkeypatch.setenv("TZ", "Asia/Tokyo")
+    s = report.daily_summary(db)
+    s["data_quality"].update(last_sync_utc="2026-12-19T17:35:45Z",
+                             night_wear_hours=5.5, sleep_record_hours=6)
+    s["anomalies"] = [dict(start_date="2026-12-14", end_date=end, message="変化")
+                      for end in ("2026-12-14", "2026-12-15")]
+    md = report.render_markdown(s)
+    assert "- 2026-12-14　変化" in md
+    assert "- 2026-12-14～2026-12-15　変化" in md
+    assert "普段からの離れ具合（z）" in md
+    assert "2026-12-20 02:35（現地）" in md
+    assert "睡眠中 5.5時間（睡眠記録 6.0時間のうち）" in md
