@@ -9,7 +9,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from pha import baseline, recovery
+from pha import baseline, recovery, events
 from pha.dashboard import recovery_view as rv
 from pha import plot, sleep_score
 from pha.sleep import sleep_regularity_index
@@ -23,6 +23,10 @@ try:
     quality = import_module("pha.quality")
 except ImportError:
     quality = None
+
+if quality is not None:
+    from pha import correlate, features
+    from pha.dashboard import analysis_view as av
 
 COLUMNS = {
     "data_type": "項目",
@@ -128,10 +132,12 @@ def display(df):
             last_status=df.last_status.replace({"success": "成功", "failed": "失敗"}),
             last_error=df.last_error.fillna(""),
         )
-    return df.replace({
-        "data_type": NAMES,
-        "status": {"DB なし": "保存値なし", "API 集計なし": "日別集計なし"},
-    }).rename(columns=COLUMNS)
+    return df.replace(
+        {
+            "data_type": NAMES,
+            "status": {"DB なし": "保存値なし", "API 集計なし": "日別集計なし"},
+        }
+    ).rename(columns=COLUMNS)
 
 
 def overview(key, start, end):
@@ -157,9 +163,9 @@ def overview(key, start, end):
     table([{titles.get(k, k): v for k, v in summary.items()}])
     wear = selected(wear)
     chart(
-        go.Figure(go.Bar(x=wear.date, y=wear.wear_hours, name="装着時間")).update_layout(
-            title="日別の装着時間", yaxis_title="時間"
-        )
+        go.Figure(
+            go.Bar(x=wear.date, y=wear.wear_hours, name="装着時間")
+        ).update_layout(title="日別の装着時間", yaxis_title="時間")
     )
     st.caption(WEAR_NOTE)
     if "date" in counts:
@@ -410,6 +416,141 @@ def activity(rows):
             )
 
 
+def save_event(path, action, *args):
+    try:
+        with closing(sqlite3.connect(path.as_uri() + "?mode=rw", uri=True)) as db:
+            action(db, *args)
+    except ValueError as exc:
+        st.error(str(exc))
+    except sqlite3.Error:
+        st.error(
+            "記録を変更できませんでした。データベースの書き込み権限や使用状況を確認してください。"
+        )
+    else:
+        st.rerun()
+
+
+def kind_name(kind):
+    return events.KINDS[kind].name
+
+
+def records(key):
+    st.caption(
+        "記録は手元のデータベースにだけ保存され、再構築でも消えません。バックアップは pha log export で。"
+    )
+    today = datetime.now(local_zone()).date()
+    kind = st.selectbox("種類", list(events.KINDS), format_func=kind_name)
+    spec = events.KINDS[kind]
+    with st.form("record_" + kind, clear_on_submit=True):
+        day = st.date_input("日付", today)
+        time = st.time_input("時刻（任意）", value=None, step=60)
+        amount = None
+        if spec.has_amount:
+            amount = st.number_input(f"量（{spec.unit}）", min_value=0.0, value=None)
+        note = st.text_input("メモ（必須）" if kind == "custom" else "メモ")
+        if st.form_submit_button("追加"):
+            save_event(
+                key[0],
+                events.add_event,
+                kind,
+                day,
+                time.strftime("%H:%M") if time else None,
+                amount,
+                note,
+            )
+    st.subheader("直近30日の記録")
+    with connect(key) as db:
+        rows = events.list_events(db, today - timedelta(days=29), today)
+    if rows.empty:
+        st.info("記録がありません。")
+        return
+    widths = [2, 1, 2, 1, 3, 2]
+    for col, label in zip(
+        st.columns(widths), ["日付", "時刻", "種類", "量", "メモ", "操作"]
+    ):
+        col.write(label)
+    for r in rows.iloc[::-1].itertuples():
+        cols = st.columns(widths)
+        amount = "—" if pd.isna(r.amount) else f"{r.amount:g} {r.unit}"
+        for col, value in zip(
+            cols, [r.date, r.time or "—", kind_name(r.kind), amount, r.note or "—"]
+        ):
+            col.text(value)
+        with cols[-1]:
+            confirm = st.checkbox("削除を確認", key=f"confirm_{r.id}")
+            if (
+                st.button("削除", key=f"delete_{r.id}", disabled=not confirm)
+                and confirm
+            ):
+                save_event(key[0], events.remove_event, r.id)
+
+
+@st.cache_data(max_entries=4)
+def analysis_data(key, excluded):
+    with connect(key) as db:
+        return correlate.analysis_table(db, exclude_kinds=excluded)
+
+
+@st.cache_data(max_entries=6)
+def associations(key, excluded, period):
+    df = analysis_data(key, excluded)
+    if period:
+        df = df.loc[str(period[0]) : str(period[1])]
+    return df, correlate.correlations(df)
+
+
+def analysis(key, start, end):
+    st.info(
+        "観察データの相関で、因果関係を示すものではありません。移動・体調・曜日などの影響が混ざることがあります。"
+    )
+    excluded = st.multiselect(
+        "除外するイベントの種類", list(events.KINDS), format_func=kind_name,
+        placeholder="除外なし",
+    )
+    st.caption("選んだイベントの当日と翌日、装着が20時間未満の日、短い夜を除きます。")
+    history = analysis_data(key, excluded)
+    st.subheader("普段からの逸脱（表示期間）")
+    rows = av.deviations(history, start, end)
+    if rows:
+        table(rows)
+    else:
+        st.write("大きな逸脱はありません")
+    st.caption("診断ではありません")
+    scope = st.radio("相関・比較の対象", ["全期間", "表示期間"], horizontal=True)
+    df, results = associations(
+        key, excluded, (start, end) if scope == "表示期間" else None
+    )
+    st.subheader("仮説ごとの相関")
+    table(av.summary(results))
+    x, y, lag = st.selectbox(
+        "仮説", correlate.HYPOTHESES, format_func=correlate.DESCRIPTIONS.get
+    )
+    show_chart(av.scatter(df, x, y, lag), "両方の値がそろう日がありません。")
+    chart(av.lag_chart(df, x, y))
+    st.subheader("イベントの比較")
+    kinds = [k for k in events.KINDS if df[k + "_count"].gt(0).any()]
+    if not kinds:
+        st.info("対象期間にイベントの記録がありません。「記録」タブから追加できます。")
+        return
+    kind = st.selectbox("比較する種類", kinds, format_func=kind_name)
+    outcomes = [k for k in features.COLUMNS if k not in ("low_wear", "short_night")]
+    outcome = st.selectbox(
+        "翌日の目的変数", outcomes, format_func=features.FEATURE_LABELS.get
+    )
+    result = correlate.compare_event(df, kind, outcome)
+    show_chart(av.distribution(df, kind, outcome), "比較できる日がありません。")
+    if result["status"] == "ok":
+        unit = features.FEATURE_UNITS[outcome]
+        ci = av.interval(result["ci_low"], result["ci_high"])
+        st.write(
+            f"中央値の差（記録あり − なし） {result['difference']:+.2f} {unit}（95%区間 {ci} {unit}）"
+        )
+    else:
+        st.info(
+            f"中央値の差には各5日以上必要です。記録あり {result['with']['n']}日、なし {result['without']['n']}日。"
+        )
+
+
 def main():
     st.set_page_config(page_title="健康データ", layout="wide")
     path = (get_paths().db_dir / DB_FILENAME).resolve()
@@ -434,8 +575,8 @@ def main():
         return
     start, end = dates
     sessions, stages, rows, daily = observations(key, start, end)
-    a, b, c, recovery_tab, d, e = st.tabs(
-        ["概要", "心拍数", "睡眠", "回復", "活動", "日次指標"]
+    a, b, c, recovery_tab, record_tab, analysis_tab, d, e = st.tabs(
+        ["概要", "心拍数", "睡眠", "回復", "記録", "分析", "活動", "日次指標"]
     )
     with a:
         st.subheader("同期状態")
@@ -465,6 +606,13 @@ def main():
     with recovery_tab:
         recovery_summary(recovery_data(key, start, end), start)
         recovery_method()
+    with record_tab:
+        records(key)
+    with analysis_tab:
+        if quality is None:
+            st.info("分析には装着時間の集計が必要です。")
+        else:
+            analysis(key, start, end)
     with d:
         activity(rows)
     with e:

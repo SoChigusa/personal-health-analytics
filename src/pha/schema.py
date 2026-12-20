@@ -16,6 +16,18 @@ primary keys below).
 SCHEMA_VERSION = 3
 
 DDL = """
+CREATE TABLE IF NOT EXISTS events (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL,
+    date TEXT NOT NULL,
+    time TEXT,
+    utc_offset TEXT,
+    amount REAL,
+    unit TEXT,
+    note TEXT,
+    created_utc TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS api_daily_rollups (
     data_type TEXT NOT NULL,
     date TEXT NOT NULL,

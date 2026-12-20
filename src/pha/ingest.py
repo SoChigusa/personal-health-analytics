@@ -289,6 +289,7 @@ def ingest_all(paths: Paths, conn=None, *, force=False) -> dict:
                           "ingested_fetches", "meta"):
                 # sync_state is kept: it records what was fetched from the API
                 # and cannot be rebuilt from the raw archives.
+                # Keep events too: manual entries have no raw archive.
                 conn.execute(f"DELETE FROM {table}")
             archives = [(path.parent, json.loads(path.read_text("utf-8")))
                         for path in paths.raw_dir.glob("_rollup/*/*/manifest.json")]
