@@ -18,7 +18,12 @@ DEFAULT_TYPES = [
     "respiratory-rate-sleep-summary", "daily-sleep-temperature-derivations",
     "active-energy-burned",
 ]
-CHUNK_DAYS = {"heart-rate": 1}
+# Request at most one day per query for point and interval data. Observed
+# 2026-12-20: a multi-day steps query spread over several pages lost points
+# (12/08 came back empty; a one-day query and the API's daily roll-up agree
+# with each other). Override per type here if needed.
+CHUNK_DAYS = {}
+DEFAULT_CHUNK_DAYS = {"sample": 1, "interval": 1}
 # The API returns only 50 points per page when pageSize is omitted (observed
 # 2026-12-19). Request the documented maximum: 10,000, or 25 for sleep/exercise.
 PAGE_SIZE = {"sleep": 25, "exercise": 25}
@@ -121,7 +126,7 @@ def fetch_range(client: HealthClient, paths: Paths, data_type: str,
         info = type_info(data_type)
         manifest["filter"] = build_time_filter(info, start, end, tz)
         page_size = PAGE_SIZE.get(data_type, DEFAULT_PAGE_SIZE)
-        days = CHUNK_DAYS.get(data_type)
+        days = CHUNK_DAYS.get(data_type, DEFAULT_CHUNK_DAYS.get(info["kind"]))
         if not days:
             yield from client.list_data_points_pages(data_type, manifest["filter"], page_size)
             return

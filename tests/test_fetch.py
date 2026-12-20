@@ -84,3 +84,33 @@ def test_chunk_boundaries(tmp_path):
     assert '>= "2026-03-09T05:00:00Z"' in second
     assert second.endswith('< "2026-03-10T04:00:00Z"')
     assert len(list(dest.glob("page-*.json"))) == 2
+
+
+def test_interval_types_are_fetched_one_day_per_request(tmp_path):
+    # Regression: a multi-day steps query lost points across pages (observed 2026-12-20).
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from pha import fetch
+    from pha.api import PageResult
+    from pha.config import Paths
+
+    class Client:
+        def __init__(self):
+            self.filters = []
+
+        def list_data_points_pages(self, data_type, filter, page_size=None, data_source_family=None):
+            self.filters.append(filter)
+            yield PageResult("u", {}, 200, "2026-12-20T00:00:00Z", {"dataPoints": []})
+
+    zone = ZoneInfo("America/Los_Angeles")
+    client = Client()
+    paths = Paths(tmp_path / "data", tmp_path / "out")
+    fetch.fetch_range(client, paths, "steps", datetime(2026, 12, 6, tzinfo=zone),
+                      datetime(2026, 12, 9, tzinfo=zone), zone)
+    assert len(client.filters) == 3
+    assert '"2026-12-08"' in client.filters[-1] and '"2026-12-09"' in client.filters[-1]
+    client.filters.clear()
+    fetch.fetch_range(client, paths, "daily-resting-heart-rate", datetime(2026, 12, 6, tzinfo=zone),
+                      datetime(2026, 12, 9, tzinfo=zone), zone)
+    assert len(client.filters) == 1
