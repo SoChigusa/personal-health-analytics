@@ -1,0 +1,139 @@
+"""Normalized SQLite schema shared by ingest (writer) and plotting (reader).
+
+All tables are in long format: one row per (data point, measured field).
+Times are stored as ISO 8601 strings in UTC (suffix "Z"); the UTC offset that
+the API reported for the measurement is kept separately (e.g. "32400s"), so
+local time can be reconstructed. Missing values are absent rows, never 0.
+
+`point_key` identifies a data point within a data type. It is the API's
+`name` with a nonempty ID, otherwise SHA-256 of canonical JSON containing
+the type, dataSource and sample instant, interval endpoints, daily date or
+session start. Measurement values and offsets are excluded.
+Re-ingesting the same raw files must be idempotent (INSERT OR REPLACE on the
+primary keys below).
+"""
+
+SCHEMA_VERSION = 3
+
+DDL = """
+CREATE TABLE IF NOT EXISTS api_daily_rollups (
+    data_type TEXT NOT NULL,
+    date TEXT NOT NULL,
+    field TEXT NOT NULL,
+    value REAL NOT NULL,
+    fetch_id TEXT NOT NULL,
+    fetched_at_utc TEXT NOT NULL,
+    PRIMARY KEY (data_type, date, field)
+);
+
+CREATE TABLE IF NOT EXISTS meta (
+    key TEXT PRIMARY KEY,
+    value TEXT
+);
+
+CREATE TABLE IF NOT EXISTS sync_state (
+    data_type TEXT PRIMARY KEY,
+    last_success_end_utc TEXT,
+    last_run_utc TEXT NOT NULL,
+    last_fetch_id TEXT,
+    last_status TEXT NOT NULL,
+    last_error TEXT
+);
+
+-- Instantaneous measurements (kind = sample): heart-rate, heart-rate-variability,
+-- oxygen-saturation, respiratory-rate-sleep-summary.
+CREATE TABLE IF NOT EXISTS samples (
+    data_type   TEXT NOT NULL,
+    point_key   TEXT NOT NULL,
+    field       TEXT NOT NULL,   -- e.g. beatsPerMinute, rootMeanSquareOfSuccessiveDifferencesMilliseconds
+    time_utc    TEXT NOT NULL,
+    utc_offset  TEXT,
+    value       REAL NOT NULL,
+    unit        TEXT,            -- e.g. bpm, ms, %, breaths/min
+    source_json TEXT,            -- DataPoint.dataSource as JSON, verbatim
+    fetch_id    TEXT NOT NULL,
+    PRIMARY KEY (data_type, point_key, field)
+);
+
+-- Values over an observation interval (kind = interval): steps, distance,
+-- active-energy-burned.
+CREATE TABLE IF NOT EXISTS intervals (
+    data_type    TEXT NOT NULL,
+    point_key    TEXT NOT NULL,
+    field        TEXT NOT NULL,  -- e.g. count, millimeters, kcal
+    start_utc    TEXT NOT NULL,
+    end_utc      TEXT NOT NULL,
+    start_offset TEXT,
+    end_offset   TEXT,
+    value        REAL NOT NULL,
+    unit         TEXT,
+    source_json  TEXT,
+    fetch_id     TEXT NOT NULL,
+    PRIMARY KEY (data_type, point_key, field)
+);
+
+-- Per-day values (kind = daily): daily-resting-heart-rate,
+-- daily-heart-rate-variability, daily-oxygen-saturation,
+-- daily-respiratory-rate, daily-sleep-temperature-derivations.
+CREATE TABLE IF NOT EXISTS daily (
+    data_type   TEXT NOT NULL,
+    point_key   TEXT NOT NULL,
+    field       TEXT NOT NULL,
+    date        TEXT NOT NULL,   -- YYYY-MM-DD (civil date as given by the API)
+    value       REAL NOT NULL,
+    unit        TEXT,
+    source_json TEXT,
+    fetch_id    TEXT NOT NULL,
+    PRIMARY KEY (data_type, point_key, field)
+);
+
+-- Sessions (kind = session): sleep, exercise. One row per session.
+CREATE TABLE IF NOT EXISTS sessions (
+    data_type    TEXT NOT NULL,  -- sleep | exercise
+    point_key    TEXT NOT NULL,
+    start_utc    TEXT NOT NULL,
+    end_utc      TEXT NOT NULL,
+    start_offset TEXT,
+    end_offset   TEXT,
+    label        TEXT,           -- exercise: exerciseType; sleep: "main" / "nap" from metadata.mainSleep
+    summary_json TEXT,           -- the type-specific summary object, verbatim JSON
+    source_json  TEXT,
+    fetch_id     TEXT NOT NULL,
+    PRIMARY KEY (data_type, point_key)
+);
+
+CREATE TABLE IF NOT EXISTS sleep_metadata (
+    point_key TEXT PRIMARY KEY, sleep_type TEXT, main_sleep INTEGER,
+    nap INTEGER, processed INTEGER, stages_status TEXT, manually_edited INTEGER,
+    create_time TEXT, update_time TEXT
+);
+
+CREATE TABLE IF NOT EXISTS sleep_short_awakenings (
+    point_key TEXT NOT NULL, seq INTEGER NOT NULL,
+    start_utc TEXT NOT NULL, end_utc TEXT NOT NULL,
+    start_offset TEXT, end_offset TEXT, PRIMARY KEY(point_key, seq)
+);
+
+-- Sleep stage segments, one row per stage interval of a sleep session.
+CREATE TABLE IF NOT EXISTS sleep_stages (
+    point_key    TEXT NOT NULL,  -- sessions.point_key of the sleep session
+    seq          INTEGER NOT NULL,
+    stage        TEXT NOT NULL,  -- API enum as given, e.g. LIGHT, DEEP, REM, AWAKE
+    start_utc    TEXT NOT NULL,
+    end_utc      TEXT NOT NULL,
+    start_offset TEXT,
+    end_offset   TEXT,
+    PRIMARY KEY (point_key, seq)
+);
+
+-- Which raw fetch directories have been ingested.
+CREATE TABLE IF NOT EXISTS ingested_fetches (
+    data_type   TEXT NOT NULL,
+    fetch_id    TEXT NOT NULL,
+    ingested_at_utc TEXT NOT NULL,
+    n_points    INTEGER NOT NULL,
+    PRIMARY KEY (data_type, fetch_id)
+);
+"""
+
+DB_FILENAME = "health.sqlite3"

@@ -1,0 +1,21 @@
+{
+  "data_type": "respiratory-rate-sleep-summary",
+  "fetch_id": "20260102T000000000000Z-test",
+  "status": "complete",
+  "started_at_utc": "2026-01-02T00:00:00+00:00",
+  "finished_at_utc": "2026-01-02T00:00:02+00:00",
+  "pages": [
+    {
+      "file": "page-0001.json",
+      "request_url": "https://health.googleapis.com/v4/users/me/dataTypes/respiratory-rate-sleep-summary/dataPoints?pageSize=1&filter=respiratory_rate_sleep_summary.sample_time.physical_time%20%3E%3D%20%222025-12-31T00%3A00%3A00Z%22%20AND%20respiratory_rate_sleep_summary.sample_time.physical_time%20%3C%20%222026-01-02T00%3A00%3A00Z%22",
+      "fetched_at_utc": "2026-01-02T00:00:01Z",
+      "status_code": 200,
+      "n_points": 1
+    }
+  ],
+  "error": null,
+  "start": "2025-12-31T00:00:00+00:00",
+  "end": "2026-01-02T00:00:00+00:00",
+  "tz": "UTC",
+  "filter": "respiratory_rate_sleep_summary.sample_time.physical_time >= \"2025-12-31T00:00:00Z\" AND respiratory_rate_sleep_summary.sample_time.physical_time < \"2026-01-02T00:00:00Z\""
+}

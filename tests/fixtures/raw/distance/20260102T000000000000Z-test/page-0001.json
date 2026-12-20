@@ -1,0 +1,15 @@
+{
+  "dataPoints": [
+    {
+      "distance": {
+        "interval": {
+          "startTime": "2026-01-01T09:00:00+09:00",
+          "endTime": "2026-01-01T01:00:00Z",
+          "startUtcOffset": "32400s",
+          "endUtcOffset": "32400s"
+        },
+        "millimeters": "1250"
+      }
+    }
+  ]
+}

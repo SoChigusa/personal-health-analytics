@@ -1,0 +1,12 @@
+{
+  "dataPoints": [
+    {
+      "heartRate": {
+        "sampleTime": {
+          "physicalTime": "2025-12-31T23:59:59.123Z"
+        },
+        "beatsPerMinute": "61"
+      }
+    }
+  ]
+}

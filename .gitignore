@@ -1,5 +1,5 @@
 # Health data and credentials: never commit
-data/
+/data/
 *.sqlite
 *.sqlite3
 *.db
@@ -18,4 +18,4 @@ build/
 dist/
 
 # Generated plots
-output/
+/output/
