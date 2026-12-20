@@ -11,7 +11,7 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
 from .config import get_paths
-from .labels import AVG, DAILY, HR, HRV, LABELS, RESP, RMSSD, TEMP
+from .labels import AVG, DAILY, HR, HRV, LABELS, RESP, RMSSD, TEMP, stage_label
 from .schema import DB_FILENAME
 
 STAGE_COLORS = {
@@ -276,7 +276,7 @@ def plot_hypnogram(df):
             if subset.empty:
                 continue
             fig.add_trace(_night_trace(subset).update(
-                name=stage, visible=i == 0,
+                name=stage_label(stage), visible=i == 0,
                 line=dict(color=STAGE_COLORS.get(stage, "#777777"), width=4),
             ))
             owners.append(i)
@@ -300,7 +300,7 @@ def plot_hypnogram(df):
         ],
     )
     fig.update_yaxes(
-        categoryorder="array", categoryarray=order[::-1]
+        categoryorder="array", categoryarray=[stage_label(s) for s in reversed(order)]
     )
     return fig
 
@@ -314,7 +314,7 @@ def _night_trace(df):
             y.append(None)
             text.append(None)
         x.extend([r.local_time.isoformat(), r.local_end.isoformat()])
-        y.extend([r.stage] * 2)
+        y.extend([stage_label(r.stage)] * 2)
         text.extend([f"{r.local_time} ～ {r.local_end}"] * 2)
         last = (r.point_key, r.end_utc, r.local_end)
     return go.Scatter(
@@ -335,7 +335,7 @@ def plot_sleep_totals(df):
         fig.add_bar(
             x=values.index.get_level_values(1),
             y=values,
-            name=stage,
+            name=stage_label(stage),
             marker_color=STAGE_COLORS.get(stage, "#777777"),
             hovertemplate="%{x|%Y-%m-%d}<br>%{y} 分",
         )

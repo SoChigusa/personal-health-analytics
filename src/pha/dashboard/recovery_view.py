@@ -162,7 +162,13 @@ def reference_chart(df, key):
                 name=REFERENCE[key],
                 hovertemplate="%{x|%Y-%m-%d} %{y:.2f}" + unit + "<extra></extra>",
             )
-        ).update_layout(title=REFERENCE[key], yaxis_title=unit, height=260)
+        ).update_layout(
+            title=REFERENCE[key],
+            yaxis_title=unit,
+            height=260,
+            margin=dict(l=45, r=15, t=60, b=40),
+            xaxis=dict(nticks=4, tickformat="%m/%d", tickangle=0),
+        )
 
 
 def daily_table(df):

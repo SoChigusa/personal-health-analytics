@@ -1,7 +1,15 @@
+import json
+import re
 import sqlite3
 from contextlib import closing
 
 from pha import demo, plot
+from pha.labels import stage_label
+
+
+def test_stage_label():
+    assert stage_label("REM") == "レム睡眠"
+    assert stage_label("OTHER") == "OTHER"
 
 
 def test_figures(tmp_path):
@@ -15,11 +23,14 @@ def test_figures(tmp_path):
         assert len(figs["daily"].data) == 6
         assert len(figs["sleep"].data) == 4
         hyp = figs["hypnogram"]
+        labels = ["覚醒", "レム睡眠", "浅い睡眠", "深い睡眠"]
+        assert list(hyp.layout.yaxis.categoryarray) == labels[::-1]
+        assert set(hyp.data[0].y) - {None} == set(labels)
         for traces in (figs["sleep"].data, hyp.data[1:5]):
-            assert [t.name for t in traces] == ["AWAKE", "REM", "LIGHT", "DEEP"]
-            for t in traces:
+            assert [t.name for t in traces] == labels
+            for stage, t in zip(("AWAKE", "REM", "LIGHT", "DEEP"), traces):
                 color = t.marker.color if t.type == "bar" else t.line.color
-                assert color == plot.STAGE_COLORS[t.name]
+                assert color == plot.STAGE_COLORS[stage]
         assert [t.visible for t in hyp.data] == [True] * 5 + [False] * 5
         buttons = hyp.layout.updatemenus[0].buttons
         assert [b.label for b in buttons] == ["2026-01-05", "2026-01-06"]
@@ -58,6 +69,11 @@ def test_offsets(tmp_path):
 def test_html(tmp_path):
     path = demo.make_demo_db(tmp_path / "db", 1)
     index = plot.render(path, tmp_path, cdn=True)
+    for page in (index, index.parent / "sleep.html", index.parent / "hypnogram.html"):
+        html = page.read_text(encoding="utf8")
+        # Plotly may encode Japanese characters as Unicode escapes.
+        names = {json.loads(value) for value in re.findall(r'"name":\s*("[^"]*")', html)}
+        assert {"覚醒", "レム睡眠", "浅い睡眠", "深い睡眠"} <= names
     assert index.read_text().count('src="https://cdn.plot.ly/') == 1
     assert len(list(index.parent.glob("*.html"))) == 9
     assert not (index.parent / "plotly.min.js").exists()

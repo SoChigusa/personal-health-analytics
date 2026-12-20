@@ -32,5 +32,8 @@ def test_recovery_history_and_charts(monkeypatch):
     assert bar.y[0] == pytest.approx(last.hrv_score.iloc[0])
     assert "安静時心拍数：欠測" in total.text[0]
     assert rv.daily_table(last)["安静時心拍数"].iloc[0] == ""
-    assert rv.reference_chart(last, "spo2").data[0].y[0] == 97
+    reference = rv.reference_chart(last, "spo2")
+    assert reference.data[0].y[0] == 97
+    axis = reference.layout.xaxis
+    assert (axis.tickangle, axis.tickformat, axis.nticks) == (0, "%m/%d", 4)
     assert rv.reference_chart(last, "google_temp") is None

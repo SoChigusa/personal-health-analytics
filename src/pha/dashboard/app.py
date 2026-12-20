@@ -128,7 +128,10 @@ def display(df):
             last_status=df.last_status.replace({"success": "成功", "failed": "失敗"}),
             last_error=df.last_error.fillna(""),
         )
-    return df.replace({"data_type": NAMES}).rename(columns=COLUMNS)
+    return df.replace({
+        "data_type": NAMES,
+        "status": {"DB なし": "保存値なし", "API 集計なし": "日別集計なし"},
+    }).rename(columns=COLUMNS)
 
 
 def overview(key, start, end):
@@ -154,7 +157,7 @@ def overview(key, start, end):
     table([{titles.get(k, k): v for k, v in summary.items()}])
     wear = selected(wear)
     chart(
-        go.Figure(go.Bar(x=wear.date, y=wear.wear_hours)).update_layout(
+        go.Figure(go.Bar(x=wear.date, y=wear.wear_hours, name="装着時間")).update_layout(
             title="日別の装着時間", yaxis_title="時間"
         )
     )
@@ -172,6 +175,7 @@ def overview(key, start, end):
                 z=counts.T.to_numpy(dtype=float, na_value=float("nan")),
                 colorscale="Blues",
                 hoverongaps=False,
+                hovertemplate="%{x|%Y-%m-%d}<br>%{y}：%{z}件<extra></extra>",
                 colorbar={"title": "件"},
             )
         ).update_layout(title="日別の記録件数")
@@ -400,7 +404,7 @@ def activity(rows):
         else:
             totals = df.value.groupby(df.local_time.dt.normalize()).sum()
             chart(
-                go.Figure(go.Bar(x=totals.index, y=totals)).update_layout(
+                go.Figure(go.Bar(x=totals.index, y=totals, name=name)).update_layout(
                     title=f"{name}・日別", yaxis_title=unit
                 )
             )

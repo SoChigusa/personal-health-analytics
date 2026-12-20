@@ -286,7 +286,9 @@ def ingest_all(paths: Paths, conn=None, *, force=False) -> dict:
         with conn:
             for table in ("samples", "intervals", "daily", "sessions", *SLEEP_TABLES,
                           "api_daily_rollups",
-                          "ingested_fetches", "sync_state", "meta"):
+                          "ingested_fetches", "meta"):
+                # sync_state is kept: it records what was fetched from the API
+                # and cannot be rebuilt from the raw archives.
                 conn.execute(f"DELETE FROM {table}")
             archives = [(path.parent, json.loads(path.read_text("utf-8")))
                         for path in paths.raw_dir.glob("_rollup/*/*/manifest.json")]

@@ -7,15 +7,27 @@ AVG = "averageHeartRateVariabilityMilliseconds"
 TEMP = "daily-sleep-temperature-derivations"
 RESP = "respiratory-rate-sleep-summary"
 
+STAGE_LABELS = {
+    "AWAKE": "覚醒",
+    "REM": "レム睡眠",
+    "LIGHT": "浅い睡眠",
+    "DEEP": "深い睡眠",
+}
+
+
+def stage_label(stage):
+    return STAGE_LABELS.get(stage, stage)
+
+
 LABELS = {
-    (HR, "beatsPerMinute"): ("心拍数", "bpm"),
+    (HR, "beatsPerMinute"): ("心拍数", "拍/分"),
     (HRV, RMSSD): ("RMSSD", "ms"),
     (HRV, "standardDeviationMilliseconds"): ("心拍変動の標準偏差", "ms"),
     ("oxygen-saturation", "percentage"): ("SpO₂", "%"),
     ("steps", "count"): ("歩数", "歩"),
     ("distance", "millimeters"): ("距離", "mm"),
     ("active-energy-burned", "kcal"): ("活動時消費エネルギー", "kcal"),
-    ("daily-resting-heart-rate", "beatsPerMinute"): ("安静時心拍数", "bpm"),
+    ("daily-resting-heart-rate", "beatsPerMinute"): ("安静時心拍数", "拍/分"),
     ("daily-" + HRV, AVG): ("日次 HRV（平均）", "ms"),
     ("daily-" + HRV, "deepSleepRootMeanSquareOfSuccessiveDifferencesMilliseconds"): (
         "日次 HRV（深い睡眠中の RMSSD）",
@@ -23,7 +35,7 @@ LABELS = {
     ),
     ("daily-" + HRV, "nonRemHeartRateBeatsPerMinute"): (
         "ノンレム睡眠中の心拍数",
-        "bpm",
+        "拍/分",
     ),
     ("daily-" + HRV, "entropy"): ("心拍変動のエントロピー", "単位不明"),
     ("daily-oxygen-saturation", "averagePercentage"): ("SpO₂ 日平均", "%"),
@@ -41,9 +53,9 @@ LABELS = {
         (RESP, f"{phase}SleepStats.breathsPerMinute"): (f"呼吸数（{name}）", "回/分")
         for phase, name in [
             ("full", "睡眠全体"),
-            ("deep", "深い睡眠"),
-            ("light", "浅い睡眠"),
-            ("rem", "レム睡眠"),
+            ("deep", STAGE_LABELS["DEEP"]),
+            ("light", STAGE_LABELS["LIGHT"]),
+            ("rem", STAGE_LABELS["REM"]),
         ]
     },
 }
