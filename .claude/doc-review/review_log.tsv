@@ -17,3 +17,4 @@ date	document	sha256	scan_candidates	summary
 2026-12-20	README.md	209cf3f9965d8aa7b34bfbbdbc7088c178f2a5f1fe148d198eac07108cb90925	67	pha report/suggest/experiment/llm の節、タブ表、データの扱いの追記を通読。LLM は前の節で初出展開済み、用語の変更なし
 2026-12-20	docs/scheduling.md	72f2177404d5a32cb1b38404cad942a1e0387eb953580ddfd53a23e64a6d08d3	11	通読しコードと照合（週次の曜日判定、終了コード、保存先、status の表示、旧手動登録の検出）。手順の説明文を3行に合わせて修正
 2026-12-20	README.md	d2b08c683a7bf99441df45e78e889ca78fc8832453759b2d793c73b798516803	66	定期実行の節を pha schedule に置き換えた差分を通読。旧手動登録の削除案内、LLM に送らない旨、既知の制約を確認
+2026-12-20	docs/reports.md	d35d7383f80edfd371677f82a2076a7d63cb1e918d00153efbf37a5e1cd7e85f	28	送る内容の説明の差分を通読し、実際の送信内容（--show-payload）と照合。日本語の項目名、表示と同じ表記、記録の範囲とメールを送らない点を確認

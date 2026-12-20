@@ -7,12 +7,19 @@ import sys
 from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
+import pandas as pd
 import requests
+
+from . import fmt, report, resources
 
 from .config import get_paths
 
-PROMPT = """あなたは{}レポートの説明を担当します。渡された JSON の数値だけを根拠にし、
-数値を引用するときは JSON の値をそのまま使ってください。診断・病名・薬・治療には触れず、
+PROMPT = """あなたは{}レポートの説明を担当します。渡された記録と集計値だけを根拠にしてください。
+数値は渡された表記のまま引用し、桁を増やしたり単位を変えたりしないでください。
+英語の項目名や識別子、JSON の書き方（[] や null）を本文に書かないでください。
+生活習慣の記録があれば、指標の変化と時期が一致するかに触れてよいですが、因果は断定しないでください。
+記録がなければ生活習慣には触れないでください。
+診断・病名・薬・治療には触れず、
 因果関係を断定せず「〜と一致する」「〜の可能性」と表現してください。
 データ品質の注意があれば触れてください。提案は実行しやすいものを2〜3個までとし、
 それぞれ根拠の指標を添えてください。日本語で400字程度、Markdown の短い段落と箇条書きで書き、
@@ -85,13 +92,155 @@ def _validate(value, schema):
     raise ValueError("許可外の項目・形式または識別情報の可能性があるため送信しません")
 
 
+MISSING = "記録なし"
+
+
+def _days(n):
+    return MISSING if n is None else f"{n:.0f}日"
+
+
+def _measure(key, value, delta=False):
+    return MISSING if value is None else report._fmt(key, value, delta)
+
+
+def _daily(summary, result, quality):
+    for section, title in (("sleep", "睡眠"), ("recovery", "回復"), ("activity", "前日の活動")):
+        data = summary.get(section) or {}
+        metrics = {}
+        for key, row in (data.get("metrics") or {}).items():
+            row = row or {}
+            item = {
+                "値": _measure(key, row.get("value")),
+                "普段": _measure(key, row.get("baseline")),
+                "差": _measure(key, row.get("delta"), True),
+                "基準の日数": _days(row.get("n")),
+            }
+            if row.get("z") is not None:
+                item["z"] = f"{row['z']:+.1f}"
+            metrics[report.LABEL[key]] = item
+        if metrics:
+            result[title] = metrics
+        if "score" in data and title + "スコア" not in metrics:
+            result[title + "スコア"] = _measure(section + "_score", data["score"])
+        if parts := data.get("components"):
+            result[title + "スコアの内訳"] = {
+                report.COMPONENT_NAMES[section][k]: _measure("sleep_score", v)
+                for k, v in parts.items()
+            }
+
+    recovery = summary.get("recovery") or {}
+    if recovery.get("status") == "learning":
+        result["回復の基準に必要な残りの日数"] = _days(recovery.get("days_needed"))
+    elif recovery.get("status") == "partial":
+        quality["回復の評価"] = "使える指標は一部のみです"
+    if recovery.get("notes"):
+        result["回復の注意点"] = recovery["notes"]
+    if flags := (summary.get("sleep") or {}).get("flags"):
+        quality["睡眠の注意点"] = [report.FLAGS[f] for f in flags]
+
+    records = []
+    for event in summary.get("events") or []:
+        spec = report.events.KINDS[event["kind"]]
+        parts = [event["date"][5:].replace("-", "/"), event.get("time"), spec.name]
+        amount = event.get("amount")
+        if amount is not None:
+            if spec.unit in ("分", "点"):
+                parts.append(fmt.amount(amount, spec.unit))
+            elif spec.unit:
+                parts.append(f"{amount:.2f}".rstrip("0").rstrip(".") + spec.unit)
+        records.append(" ".join(filter(None, parts)))
+    result["前日と当日の生活習慣の記録"] = records or MISSING
+
+    q = summary.get("data_quality") or {}
+    for key, title in (("previous_wear_hours", "前日の推定装着時間"),
+                       ("night_wear_hours", "睡眠中の推定装着時間"),
+                       ("sleep_record_hours", "睡眠記録の長さ")):
+        quality[title] = _measure("wear_hours", q.get(key))
+    quality["睡眠中の装着率"] = _measure("efficiency_pct", q.get("night_coverage_pct"))
+
+
+def _weekly(summary, result, quality):
+    metrics = {}
+    for key, row in (summary.get("metrics") or {}).items():
+        row = row or {}
+        item = {"今週": _measure(key, row.get("median")), "記録日数": _days(row.get("n"))}
+        for days in (7, 28):
+            title = f"前{days}日"
+            item[title] = _measure(key, row.get(f"previous_{days}"))
+            item[title + "との差"] = _measure(key, row.get(f"delta_{days}"), True)
+            item[title + "の記録日数"] = _days(row.get(f"n_{days}"))
+        metrics[report.LABEL[key]] = item
+    result["期間別の比較（就寝時刻の標準偏差以外は中央値）"] = metrics
+    for key, title in (("best_day", "最高"), ("worst_day", "最低")):
+        day = summary.get(key)
+        result["回復スコアが" + title + "の日"] = (
+            day["date"] + " " + _measure("recovery_score", day["score"]) if day else MISSING
+        )
+    result["今週の生活習慣の記録"] = {
+        report.events.KINDS[k].name: f"{n:.0f}件" if n is not None else MISSING
+        for k, n in (summary.get("events") or {}).items()
+    } or MISSING
+    result["相関の候補（全期間）"] = [
+        {"組み合わせ": p["description"], "記録日数": _days(p.get("n")),
+         "順位相関係数（ρ）": f"{p['rho']:.2f}" if p.get("rho") is not None else MISSING,
+         "補正後の確率（q）": f"{p['q']:.2f}" if p.get("q") is not None else MISSING}
+        for p in summary.get("correlations") or []
+    ] or "なし"
+    q = summary.get("data_quality") or {}
+    quality["装着20時間未満の日数"] = _days(q.get("low_wear_days"))
+    quality["装着時間不明の日数"] = _days(q.get("missing_wear_days"))
+
+
+def to_readable(summary, kind, *, zone=UTC):
+    q = summary.get("data_quality") or {}
+    sync = pd.to_datetime(q.get("last_sync_utc"), utc=True, errors="coerce")
+    quality = {"最終同期": sync.tz_convert(zone).strftime("%Y-%m-%d %H:%M（現地）")
+               if pd.notna(sync) else MISSING}
+    result = {"対象日": summary.get("date") or MISSING, "データ品質": quality}
+    if summary.get("error"):
+        result["注意"] = summary["error"]
+        return result
+    weekly = kind == "weekly"
+    if weekly and summary.get("start"):
+        result["対象期間"] = summary["start"] + "～" + summary["end"]
+        del result["対象日"]
+    missing = q.get("missing") or []
+    quality["欠測の指標"] = [
+        report.LABEL[k] + (" " + _days(missing[k]) if weekly else "") for k in missing
+    ] or "なし"
+    (_weekly if weekly else _daily)(summary, result, quality)
+    result["逸脱"] = [
+        {"期間": a["start_date"] + ("～" + a["end_date"] if a["end_date"] != a["start_date"] else ""),
+         "内容": report.anomaly.display_message(a["message"])}
+        for a in summary.get("anomalies") or []
+    ] or "なし"
+    return result
+
+
+def _check_readable(value):
+    if isinstance(value, dict):
+        for key, item in value.items():
+            _check_readable(key)
+            _check_readable(item)
+    elif isinstance(value, list):
+        for item in value:
+            _check_readable(item)
+    elif not isinstance(value, str) or UNSAFE.search(value):
+        raise ValueError("許可外の形式または識別情報の可能性があるため送信しません")
+
+
 def build_messages(summary, kind) -> list:
     if not isinstance(summary, dict):
         raise ValueError("サマリーの形式が不正です")
     _validate(summary, _schema(kind))
+    try:
+        readable = to_readable(summary, kind, zone=resources.local_zone())
+    except (KeyError, TypeError, AttributeError, IndexError, OverflowError):
+        raise ValueError("サマリーの形式が不正です") from None
+    _check_readable(readable)
     prompt = PROMPT.format("日次" if kind == "daily" else "週次")
     return [dict(role="system", content=prompt),
-            dict(role="user", content=json.dumps(summary, ensure_ascii=False, allow_nan=False))]
+            dict(role="user", content=json.dumps(readable, ensure_ascii=False, allow_nan=False))]
 
 
 def _check(config):
@@ -142,9 +291,9 @@ def _command(args):
         print("API キーの環境変数", config.get("api_key_env") or "なし")
         if args.action == "setup":
             print("送信する健康情報は日次・週次サマリーの JSON のみです。"
-                  "日時、睡眠・回復・活動の指標、データ品質、逸脱、イベント（日次は種類・時刻・量、"
+                  "日時、睡眠・回復・活動の指標、データ品質、逸脱、生活習慣の記録（日次は種類・日時・量、"
                   "週次は件数）、週次の全期間の相関候補を含みます。"
-                  "生データ・識別子・位置情報は送りません。")
+                  "手入力のメモ・生データ・識別子・位置情報は送りません。")
             consent = args.yes or input("送信に同意しますか [y/N] ").strip().lower() == "y"
             config.update(consent=consent, consented_at=datetime.now(UTC).isoformat() if consent else None)
         elif args.action == "disable":
