@@ -11,3 +11,5 @@ date	document	sha256	scan_candidates	summary
 2026-12-20	README.md	bcaee06a04143243dd6909020cd102eadba0c5d62eb4db83fbafc7dce6fdb494	63	pha sleep と睡眠タブの節を通読。CSV は初出展開済み、用語の変更なし
 2026-12-20	docs/recovery-score.md	08977d8ba30e9754e53c8d0e85dc0fdbf5603ced8b8ae46e33024096bf06eb7b	11	SpO₂ を初出で併記(1)、日次値の出所を明記(1)。HRV・z値は初出で定義済み、識別子は付録のみ。記述をコードと照合（学習中の条件、曲線、重み、下限）
 2026-12-20	README.md	a28f5cd0f4c769446aa542dcc1703a3a3a20571c6152e52d2e90197a9d91cec5	63	pha recovery と回復タブの節を通読。CSV は既出で定義済み、用語の変更なし
+2026-12-20	docs/analysis.md	80f56087b54acb61fa2390e66dfbbe5168a214f8ff1289426498dc725cda39b2	1	太字の閉じが括弧の直後で表示されない箇所を修正(1)、p値の説明の語順(1)、水準変化の前期間を『最大21日』に(1)、水準変化の統合規則を追記(1)。遅れ・イベント・q値は初出で定義済み、識別子は付録のみ
+2026-12-20	README.md	713e3d29cf7a1a7e8e0a50a8b253891e58c0a4e1fa682e242b68d447507f882e	63	pha log/correlate/anomalies の節とタブ表を通読。--days の基準日をコードと照合、用語の変更なし

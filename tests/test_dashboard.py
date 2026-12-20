@@ -21,9 +21,18 @@ def test_dashboard(app, monkeypatch):
     monkeypatch.setitem(sys.modules, "pha.quality", None)
     at.run()
     assert not at.exception
-    assert [t.label for t in at.tabs] == ["概要", "心拍数", "睡眠", "回復", "活動", "日次指標"]
+    assert [t.label for t in at.tabs] == [
+        "概要",
+        "心拍数",
+        "睡眠",
+        "回復",
+        "記録",
+        "分析",
+        "活動",
+        "日次指標",
+    ]
     assert any(m.value == "データ品質は未対応" for m in at.info)
-    assert len(at.get("plotly_chart")) == 16
+    assert len(at.get("plotly_chart")) - len(at.tabs[5].get("plotly_chart")) == 16
     at.checkbox[0].check().run()
     assert not at.exception
     at.date_input[0].set_value(
@@ -36,6 +45,11 @@ def test_dashboard(app, monkeypatch):
 
 
 def test_quality(app, monkeypatch):
+    from importlib import import_module
+
+    # Load feature extraction with the real quality module before stubbing the overview.
+    import_module("pha.features")
+
     at, _path = app
     day = "2026-01-05"
     quality = SimpleNamespace(
@@ -56,7 +70,8 @@ def test_quality(app, monkeypatch):
     at.run()
     assert not at.exception
     assert "差あり" in at.warning[0].value
-    assert len(at.get("plotly_chart")) == 18
+    assert at.tabs[5].multiselect[0].proto.placeholder == "除外なし"
+    assert len(at.get("plotly_chart")) - len(at.tabs[5].get("plotly_chart")) == 18
 
 
 def test_cli(monkeypatch, capsys):
@@ -102,7 +117,7 @@ def test_all_charts(app):
             )
     at.run()
     assert not at.exception
-    assert len(at.get("plotly_chart")) == 20
+    assert len(at.get("plotly_chart")) - len(at.tabs[5].get("plotly_chart")) == 20
 
 
 def test_unique_type_names():
@@ -158,3 +173,100 @@ def test_single_night_with_history(app):
     assert len(at.tabs[3].metric) == 6
     assert metrics["回復"].value == ""
     assert "あと 1 日分" in at.tabs[3].info[0].value
+
+
+def test_record_flow(app):
+    at, path = app
+    at.run()
+    at.number_input[0].set_value(55.0)
+    at.text_input[0].set_value("合成記録")
+    at.button[0].click().run()
+    assert not at.exception
+    assert "55 mg" in [t.value for t in at.tabs[4].text]
+    assert at.tabs[4].button[-1].disabled
+    at.tabs[4].checkbox[0].check().run()
+    at.tabs[4].button[-1].click().run()
+    assert not at.exception
+    assert not at.tabs[4].checkbox
+
+
+def test_analysis_figures():
+    from pha.dashboard import analysis_view as av
+    from pha import correlate
+
+    dates = pd.date_range("2026-01-01", periods=24)
+    df = pd.DataFrame(
+        dict(
+            steps=range(24),
+            sleep_score=range(24),
+            caffeine_count=[0, 1] * 12,
+            low_wear=False,
+            short_night=False,
+            event_excluded=False,
+        ),
+        index=dates,
+    )
+    for i, key in enumerate(["low_wear", "short_night", "event_excluded"]):
+        df.loc[dates[3 * i + 2], key] = True
+    df.loc[dates[12], "steps"] = float("nan")
+    fig = av.scatter(df, "steps", "sleep_score", 1)
+    assert len(fig.data[0].x) == 16
+    assert fig.data[0].text[0] == "2026-01-01"
+    assert fig.data[0].y[0] == 1
+    assert len(fig.data[1].x) == 6
+    assert list(av.lag_chart(df, "steps", "sleep_score").data[0].x) == list(
+        range(-2, 4)
+    )
+    boxes = av.distribution(df, "caffeine", "sleep_score")
+    result = correlate.compare_event(df, "caffeine", "sleep_score")
+    assert [len(t.y) for t in boxes.data] == [
+        result[k]["n"] for k in ("without", "with")
+    ]
+
+
+def test_deviation_history():
+    from pha.dashboard import analysis_view as av
+
+    dates = pd.date_range("2026-01-01", periods=30)
+    df = pd.DataFrame({"tst_min": 420.0}, index=dates)
+    df.loc[dates[[15, 29]], "tst_min"] = 300
+    day = dates[-1].date()
+    rows = av.deviations(df, day, day)
+    assert [row["期間"] for row in rows] == [str(day)]
+    df["event_excluded"] = df.index == dates[-1]
+    assert not av.deviations(df, day, day)
+
+
+def test_deviation_overlaps_start(monkeypatch):
+    from pha.dashboard import analysis_view as av
+
+    dates = pd.date_range("2026-12-09", periods=8)
+    detected = pd.DataFrame(
+        dict(start_date=[dates[0]], end_date=[dates[-1]], kind=["level_shift"], message=["例"])
+    )
+    monkeypatch.setattr(av.anomaly, "detect", lambda history: detected)
+    rows = av.deviations(pd.DataFrame(index=dates), dates[4].date(), dates[-1].date())
+    assert rows[0]["期間"] == "2026-12-09〜2026-12-16"
+
+
+@pytest.mark.parametrize("days", [10, 15])
+def test_lag_chart_short_history(days):
+    from pha.dashboard import analysis_view as av
+
+    df = pd.DataFrame(
+        dict(steps=range(days), sleep_score=range(days)),
+        index=pd.date_range("2026-01-01", periods=days),
+    )
+    fig = av.lag_chart(df, "steps", "sleep_score")
+    bars = fig.data[0]
+    assert list(fig.layout.xaxis.tickvals) == list(range(-2, 4))
+    assert "n=%{customdata}日" in bars.hovertemplate
+    notes = {a.x: a.text for a in fig.layout.annotations}
+    for lag, rho, n in zip(bars.x, bars.y, bars.customdata):
+        assert n == days - abs(lag)
+        if n < 14:
+            assert pd.isna(rho)
+            assert notes[lag] == f"不足<br>（{n}日）"
+        else:
+            assert rho == pytest.approx(1)
+            assert lag not in notes
