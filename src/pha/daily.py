@@ -162,8 +162,12 @@ def _run(args):
 
 def register(subparsers):
     parser = subparsers.add_parser("daily", help="朝の同期・レポート作成・提案更新・通知")
-    parser.add_argument("--no-sync", action="store_true")
-    parser.add_argument("--no-notify", action="store_true")
-    parser.add_argument("--weekly", choices=("auto", "always", "never"), default="auto")
-    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--no-sync", action="store_true",
+                        help="差分同期を省き、取り込み済みのデータを使います")
+    parser.add_argument("--no-notify", action="store_true",
+                        help="再ログインの案内を含め、通知を省きます")
+    parser.add_argument("--weekly", choices=("auto", "always", "never"), default="auto",
+                        help="週次レポートを作る日（auto は現地の月曜日のみ、always は毎回、never は作成なし。既定は auto）")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="各段階の予定だけを表示します")
     parser.set_defaults(handler=_run)

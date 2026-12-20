@@ -268,12 +268,18 @@ def register(subparsers):
     parser = subparsers.add_parser("schedule", help="日次処理の定期実行")
     parser.set_defaults(handler=_handle)
     actions = parser.add_subparsers(dest="action", required=True)
-    install = actions.add_parser("install")
-    install.add_argument("--time", type=_time, default="07:30")
-    install.add_argument("--weekly", choices=("auto", "always", "never"), default="auto")
-    install.add_argument("--dry-run", action="store_true")
-    actions.add_parser("status")
-    actions.add_parser("uninstall")
+    install = actions.add_parser("install",
+                                 help="毎日の実行時刻と週次レポートの設定を登録・更新します")
+    install.add_argument("--time", type=_time, default="07:30",
+                         help="毎日の実行時刻（00:00〜23:59、既定は 07:30）")
+    install.add_argument("--weekly", choices=("auto", "always", "never"), default="auto",
+                         help="週次レポートを作る日（auto は現地の月曜日のみ、always は毎回、never は作成なし。既定は auto）")
+    install.add_argument("--dry-run", action="store_true",
+                         help="登録内容を表示し、設定は変更しません")
+    actions.add_parser("status",
+                       help="登録状況と前回の実行結果を表示します")
+    actions.add_parser("uninstall",
+                       help="定期実行を解除します")
 
 if __name__ == "__main__":
     # Windows Task Scheduler passes these as separate arguments, without cmd.exe.

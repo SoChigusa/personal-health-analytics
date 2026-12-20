@@ -15,3 +15,5 @@ date	document	sha256	scan_candidates	summary
 2026-12-20	README.md	713e3d29cf7a1a7e8e0a50a8b253891e58c0a4e1fa682e242b68d447507f882e	63	pha log/correlate/anomalies の節とタブ表を通読。--days の基準日をコードと照合、用語の変更なし
 2026-12-20	docs/reports.md	269e06bc5dd6d5145c7d807b0ee99b9b2f95b4e665975dba43496228163492ea	28	API キー入力例を macOS 標準の zsh でも動く形に修正(1)。LLM・API・HTML・JSON は初出で展開済み、既存の用語（普段からの離れ具合・q値・遅れ・イベント）は定義へのリンクで統一。閾値・比較期間・送信内容をコードと照合
 2026-12-20	README.md	209cf3f9965d8aa7b34bfbbdbc7088c178f2a5f1fe148d198eac07108cb90925	67	pha report/suggest/experiment/llm の節、タブ表、データの扱いの追記を通読。LLM は前の節で初出展開済み、用語の変更なし
+2026-12-20	docs/scheduling.md	72f2177404d5a32cb1b38404cad942a1e0387eb953580ddfd53a23e64a6d08d3	11	通読しコードと照合（週次の曜日判定、終了コード、保存先、status の表示、旧手動登録の検出）。手順の説明文を3行に合わせて修正
+2026-12-20	README.md	d2b08c683a7bf99441df45e78e889ca78fc8832453759b2d793c73b798516803	66	定期実行の節を pha schedule に置き換えた差分を通読。旧手動登録の削除案内、LLM に送らない旨、既知の制約を確認
