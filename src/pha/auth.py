@@ -49,7 +49,7 @@ def verified_email(jwt):
     return None
 
 
-_RELOGIN = "pha auth login で再ログインしてください。"
+_RELOGIN = "ダッシュボードの「設定」でサインインし直してください（端末では pha auth login）。"
 
 
 class AuthError(Exception):
@@ -275,8 +275,52 @@ def current_token(paths: Paths, session: requests.Session | None = None) -> dict
     return token
 
 
+# Access tokens limited to the health scopes, per refresh token, for this process.
+_health_tokens: dict[tuple[str, tuple[str, ...]], tuple[str, datetime]] = {}
+
+
 def get_access_token(paths: Paths, session=None) -> str:
-    return current_token(paths, session)["access_token"]
+    """Access token for the Google Health API.
+
+    The Health API rejects tokens that also carry other scopes ("disallowed OAuth
+    scope"), such as gmail.send, openid and email after mail is enabled. In that case
+    ask Google for a token limited to the granted health scopes. It is kept in memory
+    only; token.json keeps the full grant for mail.
+    """
+    token = current_token(paths, session)
+    granted = token.get("scope", "").split()
+    health = tuple(scope for scope in DEFAULT_SCOPES if scope in granted)
+    if not health or set(granted) <= set(DEFAULT_SCOPES):
+        return token["access_token"]
+    key = (token["refresh_token"], health)
+    cached = _health_tokens.get(key)
+    if cached and cached[1] > datetime.now(UTC) + timedelta(seconds=60):
+        return cached[0]
+    cfg = _client(paths)
+    form = dict(grant_type="refresh_token", refresh_token=token["refresh_token"],
+                scope=" ".join(health), client_id=cfg["client_id"],
+                client_secret=cfg["client_secret"])
+    try:
+        response = (session or requests).post(cfg["token_uri"], data=form, timeout=30,
+                                              allow_redirects=False)
+        body = response.json()
+    except (requests.RequestException, ValueError):
+        raise AuthError("トークンの取得に失敗しました。") from None
+    if not isinstance(body, dict):
+        raise AuthError("トークン応答が不正です。")
+    if body.get("error") == "invalid_grant":
+        raise AuthError("認可が無効です。" + _RELOGIN)
+    if response.status_code != 200 or "error" in body:
+        raise AuthError("トークンの取得に失敗しました。")
+    access = body.get("access_token")
+    try:
+        expiry = datetime.now(UTC) + timedelta(seconds=int(body["expires_in"]))
+    except (KeyError, TypeError, ValueError, OverflowError):
+        raise AuthError("トークンの期限が不正です。") from None
+    if not isinstance(access, str) or not access:
+        raise AuthError("トークン応答が不正です。")
+    _health_tokens[key] = (access, expiry)
+    return access
 
 
 def _run(args) -> int:
