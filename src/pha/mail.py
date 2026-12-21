@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 import requests
 
 from . import auth, report
-from .config import get_paths
+from .config import get_paths, in_container
 from .dashboard.access import access_key, local_url
 
 DEFAULT = dict(enabled=False, daily=True, weekly=True, expiry=False,
@@ -63,6 +63,8 @@ def validate_url(url):
 
 
 def record_link(paths, cfg, day):
+    if in_container() and not (cfg.get("mobile") and cfg.get("mobile_url")):
+        return None
     base = cfg["dashboard_url"]
     if cfg.get("mobile"):
         base = cfg.get("mobile_url") or local_url()
@@ -124,15 +126,18 @@ def content(summary, weekly, cfg, warning, paths=None):
         "h1": "font-size:21px", "h2": "font-size:18px;color:#17665d",
     }.items():
         html = html.replace(f"<{tag}>", f'<{tag} style="{style}">')
-    button = (f'<p><a href="{escape(link)}" style="display:inline-block;padding:12px;'
-              f'background:#17665d;color:white;text-decoration:none">{label}</a></p>')
-    action = f"{label}\n{link}"
-    if marker:
-        html = html.replace("</ul>", "</ul>" + button, 1)
-        md = md.replace("\n\n", "\n\n" + action + "\n\n", 1)
+    button = ""
+    if link:
+        button = (f'<p><a href="{escape(link)}" style="display:inline-block;padding:12px;'
+                  f'background:#17665d;color:white;text-decoration:none">{label}</a></p>')
+        action = f"{label}\n{link}"
+        if marker:
+            html = html.replace("</ul>", "</ul>" + button, 1)
+            md = md.replace("\n\n", "\n\n" + action + "\n\n", 1)
+        md += "\n\n" + action
     html = ('<div style="max-width:600px;margin:auto;color:#193743;font:16px/1.6 sans-serif">'
             + html + button + "</div>")
-    return subject, md + "\n\n" + action, html
+    return subject, md, html
 
 
 def message(address, subject, plain, html):
@@ -188,8 +193,9 @@ def send_test(paths):
     if cfg["mobile"]:
         from .resources import local_zone
         link = record_link(paths, cfg, datetime.now(local_zone()).date())
-        plain += "\n" + link
-        html += f'<a href="{escape(link)}">前日の記録を入力する</a>'
+        if link:
+            plain += "\n" + link
+            html += f'<a href="{escape(link)}">前日の記録を入力する</a>'
     send(paths, ("健康レポートのテスト", plain, html), cfg.get("account") if cfg["mobile"] else None)
 
 

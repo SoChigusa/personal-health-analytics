@@ -32,8 +32,14 @@ def _local(utc, offset):
     return utc.dt.tz_localize(None) + pd.to_timedelta(seconds, unit="s")
 
 
+CHUNK_ROWS = 20000
+
+
 def _load(db, table, data_type, start, end):
-    query = f"SELECT * FROM {table}"
+    # The original API record (source_json) stays in the database; charts never need it,
+    # and loading it for every point multiplies memory use.
+    columns = [row[1] for row in db.execute(f"PRAGMA table_info({table})") if row[1] != "source_json"]
+    query = f"SELECT {', '.join(columns)} FROM {table}"
     params = []
     if table == "sleep_stages":
         query = """SELECT g.*, s.end_utc AS wake_utc, s.end_offset AS wake_offset
@@ -53,10 +59,20 @@ def _load(db, table, data_type, start, end):
                 (pd.Timestamp(end) + pd.Timedelta(days=2)).date().isoformat(),
             ]
         )
-    df = pd.read_sql(query, db, params=params)
-    for col in df.columns:
-        if col.endswith("_utc"):
-            df[col] = pd.to_datetime(df[col], utc=True, format="ISO8601")
+    # Read in chunks and convert timestamps as we go, so a week of heart-rate points
+    # never sits in memory as text all at once (this matters on small home servers).
+    chunks = []
+    for chunk in pd.read_sql(query, db, params=params, chunksize=CHUNK_ROWS):
+        for col in chunk.columns:
+            if col.endswith("_utc"):
+                chunk[col] = pd.to_datetime(chunk[col], utc=True, format="ISO8601")
+        chunks.append(chunk)
+    df = pd.concat(chunks, ignore_index=True) if len(chunks) > 1 else chunks[0] if chunks else None
+    if df is None:
+        df = pd.read_sql(query + " LIMIT 0", db, params=params)
+        for col in df.columns:
+            if col.endswith("_utc"):
+                df[col] = pd.to_datetime(df[col], utc=True, format="ISO8601")
     if table == "daily":
         order = "local_time"
         df[order] = pd.to_datetime(df.date)
@@ -163,9 +179,43 @@ def aggregate_heart_rate(df, resolution, gap_minutes=15):
     )
 
 
-def heart_rate_figure(df, gap_minutes=15, resolution="auto", start=None, end=None):
+def heart_rate_by_week(load, start, end, gap_minutes=15):
+    """Heart-rate figure for long ranges, loading one week of points at a time.
+
+    load(first_day, last_day) returns heart-rate points (beatsPerMinute only).
+    Keeps memory bounded by a week of points however long the range is.
+    """
+    start, end = pd.Timestamp(start).date(), pd.Timestamp(end).date()
+    if (end - start).days + 1 <= 7:
+        return heart_rate_figure(load(start, end), gap_minutes, start=start, end=end)
+    parts, next_run, last = [], 0, None
+    first = start
+    while first <= end:
+        last_day = min(first + pd.Timedelta(days=6).to_pytimedelta(), end)
+        df = load(first, last_day)
+        first = last_day + pd.Timedelta(days=1).to_pytimedelta()
+        if df.empty:
+            last = None
+            continue
+        stats = aggregate_heart_rate(df, "15min", gap_minutes)
+        head = df.iloc[0]
+        # Continue the previous week's run when the points are contiguous across the boundary.
+        joined = (last is not None and head.time_utc - last.time_utc <= pd.Timedelta(minutes=gap_minutes)
+                  and head.utc_offset == last.utc_offset)
+        stats["run"] = stats.run - stats.run.min() + (next_run - 1 if joined else next_run)
+        next_run = int(stats.run.max()) + 1
+        last = df.iloc[-1]
+        parts.append(stats)
+    stats = pd.concat(parts, ignore_index=True) if parts else None
+    empty = pd.DataFrame(columns=["local_time", "time_utc", "utc_offset", "value"])
+    return heart_rate_figure(empty, gap_minutes, "15min", start, end, stats=stats)
+
+
+def heart_rate_figure(df, gap_minutes=15, resolution="auto", start=None, end=None, stats=None):
     name, unit = LABELS[HR, "beatsPerMinute"]
     fig = _figure(name, f"{name}（{unit}）")
+    if stats is not None:
+        return _band(fig, stats, resolution, name)
     if resolution == "auto" and len(df):
         first = pd.Timestamp(start or df.local_time.min()).normalize()
         last = pd.Timestamp(end or df.local_time.max()).normalize()
@@ -174,7 +224,10 @@ def heart_rate_figure(df, gap_minutes=15, resolution="auto", start=None, end=Non
     if resolution == "raw" or df.empty:
         return fig.add_trace(_points(df, name, unit, gap_minutes))
 
-    stats = aggregate_heart_rate(df, resolution, gap_minutes)
+    return _band(fig, aggregate_heart_rate(df, resolution, gap_minutes), resolution, name)
+
+
+def _band(fig, stats, resolution, name):
     x, median, band_x, band_y = [], [], [], []
     # Close each polygon independently so the fill cannot span a gap.
     for _, rows in stats.groupby("run"):

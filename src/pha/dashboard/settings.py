@@ -2,7 +2,7 @@
 from argparse import Namespace
 from contextlib import closing
 import csv
-from datetime import time
+from datetime import datetime, time
 from io import StringIO
 import os
 import sqlite3
@@ -11,6 +11,7 @@ import sys
 import streamlit as st
 
 from pha import __version__, auth, events, fmt, ingest, mail, schedule
+from pha.config import in_container
 from pha.dashboard.access import access_key, local_url
 from pha.labels import NAMES
 from pha.schema import DB_FILENAME
@@ -96,7 +97,7 @@ def login_flow(paths, cfg, place, scopes):
         if st.form_submit_button("完了"):
             auth.complete_login(paths, url)
             finished()
-    if not cfg["is_web"] and st.button("ブラウザでの許可を待ち受ける", key=f"wait_{place}"):
+    if not in_container() and not cfg["is_web"] and st.button("ブラウザでの許可を待ち受ける", key=f"wait_{place}"):
         with st.spinner(f"ブラウザで許可してください（最長{fmt.duration(2)}）"):
             auth._loopback(paths, cfg, 120, lambda url: st.link_button("Google を開く", url), scopes=scopes)
         finished()
@@ -127,9 +128,14 @@ def email_settings(paths):
                 login_flow(paths, auth._client(paths), "mail", auth.MAIL_SCOPES)
         except (auth.AuthError, OSError, ValueError):
             st.error("サインインできませんでした。Gmail API の有効化と「データアクセス」の設定を確認し、やり直してください。")
-        st.caption("同じ Wi-Fi の機器から開けます。外出先では使えません。通信は暗号化されません。鍵付きリンクを他人に転送しないでください。macOS のファイアウォールが受信許可を求める場合があります。")
-        if os.getenv("PHA_DASHBOARD_LAN") == "1":
-            base = (cfg.get("mobile_url") or local_url()).rstrip("/")
+        if in_container():
+            st.caption("スマホ用の URL に NAS の名前または IP アドレスとポートを入力してください。鍵付きリンクは転送しないでください。")
+            if not cfg["mobile_url"]:
+                st.warning("スマホ用の URL が未入力のため、メールに記録ボタンは付きません。")
+        else:
+            st.caption("同じ Wi-Fi の機器から開けます。外出先では使えません。通信は暗号化されません。鍵付きリンクを他人に転送しないでください。macOS のファイアウォールが受信許可を求める場合があります。")
+        if os.getenv("PHA_DASHBOARD_LAN") == "1" and (cfg["mobile_url"] or not in_container()):
+            base = (cfg["mobile_url"] or local_url()).rstrip("/")
             st.text("ブックマーク用のアドレス（スマホと Mac のブラウザで登録してください）")
             st.code(f"{base}/?key={access_key(paths)}", language=None)
         if st.button("アクセス鍵を再生成"):
@@ -139,9 +145,12 @@ def email_settings(paths):
             for key, label in (("daily", "日次レポート"), ("weekly", "週次レポート"),
                                ("expiry", "期限切れのお知らせ（期限が分かる場合に事前通知）")):
                 cfg[key] = st.checkbox(label, value=cfg[key])
-            cfg["dashboard_url"] = st.text_input("ダッシュボードの URL", cfg["dashboard_url"])
-            cfg["mobile"] = st.checkbox("スマホから記録する（家の Wi-Fi）", cfg["mobile"])
-            cfg["mobile_url"] = st.text_input("スマホ用の URL（空欄なら自動）", cfg["mobile_url"], placeholder=local_url())
+            if not in_container():
+                cfg["dashboard_url"] = st.text_input("ダッシュボードの URL", cfg["dashboard_url"])
+            cfg["mobile"] = st.checkbox("スマホから記録する" if in_container() else "スマホから記録する（家の Wi-Fi）", cfg["mobile"])
+            cfg["mobile_url"] = st.text_input(
+                "スマホ用の URL" if in_container() else "スマホ用の URL（空欄なら自動）",
+                cfg["mobile_url"], placeholder="http://NASの名前.local:8501" if in_container() else local_url())
             enable = st.form_submit_button("保存して有効化", disabled=not mail.ready(token))
             disable = st.form_submit_button("無効化")
             if enable or disable:
@@ -175,7 +184,7 @@ def ai(paths):
     url = presets[choice] or st.text_input("送信先 URL", old if index == 2 else "")
     model = st.text_input("モデル名", current.get("model", ""))
     methods = {"キーなし": None, "環境変数名": "api_key_env"}
-    if sys.platform == "darwin":
+    if not in_container() and sys.platform == "darwin":
         methods["キーチェーンの項目名"] = "api_key_keychain"
     fields = list(methods.values())
     if url == old and any(current.get(k) for k in fields[1:]):
@@ -214,9 +223,23 @@ def ai(paths):
 
 
 def routine(paths):
-    from pha import daily
-
     st.subheader("定期実行")
+    if in_container():
+        clock, weekly_mode = schedule.loop_settings()
+        now = datetime.now(local_zone())
+        target = schedule.next_run(now, clock, schedule.last_date(paths.data_dir, now.tzinfo))
+        st.text(f"コンテナの scheduler が毎日 {clock:%H:%M}（PHA_DAILY_TIME）に実行します。"
+                f"週次レポート {weekly_mode}\n次回の実行予定 {target:%Y-%m-%d %H:%M %Z}")
+        st.caption("デスクトップ通知 無効（コンテナ）")
+        lines = []
+        schedule._last_run(paths.data_dir, lambda *parts: lines.append(" ".join(parts)))
+        st.text("\n".join(lines) or "前回の実行記録はありません。")
+    else:
+        weekly_mode = registration()
+    manual_run(weekly_mode)
+
+
+def registration():
     code, output, _ = schedule.execute(Namespace(action="status"))
     st.text(output)
     if code:
@@ -244,14 +267,20 @@ def routine(paths):
                 st.error("常時起動の設定を変更できません。")
             else:
                 refresh(output)
+    return weekly[option]
+
+
+def manual_run(weekly_mode):
+    from pha import daily
+
     st.subheader("毎朝の処理を今すぐ実行")
     sync = st.checkbox("同期を含める", True)
-    notify = st.checkbox("デスクトップに通知する", True)
-    st.caption("上で選んだ週次レポートの設定を使います。AI への送信はありません。")
+    notify = not in_container() and st.checkbox("デスクトップに通知する", True)
+    st.caption("上に表示した週次レポートの設定を使います。AI への送信はありません。")
     if st.button("毎朝の処理を今すぐ実行"):
         with st.spinner("毎朝の処理を実行中…"):
             code, lines = daily.execute(Namespace(no_sync=not sync, no_notify=not notify,
-                                                  weekly=weekly[option], dry_run=False))
+                                                  weekly=weekly_mode, dry_run=False))
         refresh("\n".join(line.replace(daily.LOGIN, LOGIN) for line in lines))
 
 

@@ -42,9 +42,13 @@ def _run(args):
         cmd.extend(["--server.port", str(args.port)])
     if not args.demo:
         if args.lan:
-            from pha.config import get_paths
+            from pha.config import get_paths, in_container
             from .access import access_key
-            access_key(get_paths())
+            key = access_key(get_paths())
+            if in_container():
+                if os.getenv("PHA_SHOW_ACCESS_URL") != "0":
+                    print(f"NAS名を置き換えてください（共有禁止） http://NAS.local:{args.port or 8501}/?key={key}", flush=True)
+                os.execve(sys.executable, cmd, dict(os.environ, PHA_DASHBOARD_LAN="1"))
             return subprocess.call(cmd, env={**os.environ, "PHA_DASHBOARD_LAN": "1"})
         return subprocess.call(cmd)
 
