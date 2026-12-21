@@ -8,6 +8,8 @@ Google Fitbit Air などの Fitbit 機器から同期した自分の健康デー
 
 [毎朝の定期実行と通知](docs/scheduling.md)を設定すると、同期からレポートの作成までを自動化できます。
 
+Mac を起動していない間も使うには、[Synology のネットワーク接続ストレージ（NAS）への移行手順](docs/nas.md)を参照してください。
+
 ## 2. 必要なもの
 
 - Python 3.11 以上とブラウザ

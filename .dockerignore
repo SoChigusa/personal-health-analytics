@@ -1,0 +1,13 @@
+# Allow only package sources and the public data type table.
+**
+!pyproject.toml
+!src/pha/*.py
+!src/pha/dashboard/*.py
+!src/pha/data/data-types.json
+.env
+.git
+.venv
+data/
+output/
+tests/
+**/__pycache__

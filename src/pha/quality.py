@@ -50,15 +50,26 @@ def wear_by_day(conn, *, by_day=None, details=True):
 
 def gaps(conn, data_type="heart-rate", min_gap_minutes=15):
     """Measure elapsed time in UTC, retaining both local endpoints."""
-    points = pd.read_sql_query("""
-        SELECT time_utc, utc_offset FROM samples WHERE data_type=? GROUP BY point_key
-    """, conn, params=(data_type,))
-    utc = pd.to_datetime(points.time_utc, format="ISO8601", utc=True).sort_values()
-    minutes = utc.diff().dt.total_seconds() / 60
-    ends = minutes[minutes > min_gap_minutes]
-    offsets = points.utc_offset.reindex(utc.index)
-    pairs = pd.DataFrame({"start_utc": utc.shift(), "end_utc": utc,
-                          "start_offset": offsets.shift(), "end_offset": offsets}, index=ends.index)
+    # Pair each point with the previous one in SQL so only the gaps reach Python;
+    # loading every heart-rate point would take more memory than a small home server has.
+    pairs = pd.read_sql_query("""
+        WITH points AS (
+            SELECT time_utc, utc_offset FROM samples WHERE data_type=? GROUP BY point_key
+        ), ordered AS (
+            SELECT time_utc, utc_offset,
+                   lag(time_utc) OVER w AS start_utc, lag(utc_offset) OVER w AS start_offset,
+                   (julianday(time_utc) - lag(julianday(time_utc)) OVER w) * 1440 AS minutes
+            FROM points WINDOW w AS (ORDER BY julianday(time_utc), time_utc)
+        )
+        SELECT start_utc, time_utc AS end_utc, start_offset, utc_offset AS end_offset
+        FROM ordered WHERE minutes > ? ORDER BY julianday(time_utc)
+    """, conn, params=(data_type, min_gap_minutes - 1 / 60))
+    for column in ("start_utc", "end_utc"):
+        pairs[column] = pd.to_datetime(pairs[column], format="ISO8601", utc=True)
+    # Decide with exact timestamps; the SQL filter above only narrows the candidates.
+    pairs["minutes"] = (pairs.end_utc - pairs.start_utc).dt.total_seconds() / 60
+    pairs = pairs[pairs.minutes > min_gap_minutes]
+    ends = pairs.minutes
     rows = []
 
     def local(stamp, offset):

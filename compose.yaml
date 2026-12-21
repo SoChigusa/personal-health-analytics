@@ -1,0 +1,35 @@
+x-environment: &environment
+  TZ: America/Los_Angeles  # お住まいの地域に変更（例 Asia/Tokyo）
+  PHA_DAILY_TIME: "07:30"
+  PHA_WEEKLY: auto
+
+x-common: &common
+  image: personal-health-analytics:local  # 2つのサービスで同じイメージを使う
+  build:
+    context: .
+    args:
+      PHA_UID: "10001"  # data と output の所有者のユーザー番号に合わせる
+  restart: unless-stopped
+  volumes:
+    - ./data:/data
+    - ./output:/output
+
+services:
+  dashboard:
+    <<: *common
+    environment:
+      <<: *environment
+      PHA_SHOW_ACCESS_URL: "1"  # 起動ログに鍵を残さない場合は "0"
+      # .env に設定した場合だけ次の行のコメントを外す
+      # OPENAI_API_KEY: ${OPENAI_API_KEY}
+    command: ["pha", "dashboard", "--lan", "--port", "8501"]
+    ports:
+      - "8501:8501"
+    mem_limit: 450m
+  scheduler:
+    <<: *common
+    environment: *environment
+    command: ["pha", "schedule", "run"]
+    healthcheck:
+      disable: true
+    mem_limit: 300m

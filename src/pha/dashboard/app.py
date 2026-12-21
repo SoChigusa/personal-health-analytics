@@ -108,11 +108,19 @@ def observations(key, start, end):
 
 @st.cache_data(max_entries=5)
 def heart(key, start, end):
+    points = 0
+
+    def load(first, last):
+        nonlocal points
+        df = plot.load_samples(db, HR, first, last)
+        df = df[df.field == "beatsPerMinute"]
+        points += len(df)
+        return df
+
     with connect(key) as db:
-        df = plot.load_samples(db, HR, start, end)
-    df = df[df.field == "beatsPerMinute"]
-    if len(df):
-        return plot.heart_rate_figure(df, start=start, end=end)
+        fig = plot.heart_rate_by_week(load, start, end)
+    if points:
+        return fig
 
 
 def chart(fig):

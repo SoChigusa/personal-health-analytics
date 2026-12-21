@@ -37,6 +37,10 @@ def _user_data_dir() -> Path:
     return Path(os.getenv("XDG_DATA_HOME") or Path.home() / ".local/share") / "pha"
 
 
+def in_container() -> bool:
+    return os.getenv("PHA_CONTAINER") == "1"
+
+
 def get_paths() -> Paths:
     editable = (ROOT / "pyproject.toml").is_file()
     data = Path(os.getenv("PHA_DATA_DIR") or (ROOT / "data" if editable else _user_data_dir()))

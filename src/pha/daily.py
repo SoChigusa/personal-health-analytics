@@ -6,9 +6,9 @@ import json
 import os
 
 from . import anomaly, auth, fetch, ingest, mail, notify, report, resources, suggest, sync
-from .config import get_paths
+from .config import get_paths, in_container
 
-LOGIN = "再ログインが必要です：pha auth login を実行してください"
+LOGIN = "再ログインが必要です：ダッシュボードの「設定」でサインインしてください（端末では pha auth login）"
 LABELS = dict(sync="差分同期", daily="日次レポート", weekly="週次レポート",
               suggest="提案の更新", notify="通知", mail="メール")
 STATUS = dict(success="成功", failed="失敗", skipped="省略", auth_error=LOGIN,
@@ -94,7 +94,7 @@ def _execute(args, paths):
     today = now.astimezone(zone).date()
     weekly = args.weekly == "always" or (args.weekly == "auto" and today.weekday() == 0)
     enabled = dict(sync=not args.no_sync, daily=True, weekly=weekly, suggest=True,
-                   notify=not args.no_notify and os.getenv("PHA_NOTIFY") != "0")
+                   notify=not in_container() and not args.no_notify and os.getenv("PHA_NOTIFY") != "0")
     try:
         cfg = mail.settings(paths)
     except (auth.AuthError, mail.MailError):
@@ -123,7 +123,7 @@ def _execute(args, paths):
         status, detail = "skipped", ""
         if key == "mail" and not enabled[key]:
             status = "disabled"
-        elif key == "notify" and not args.no_notify and not enabled[key]:
+        elif key == "notify" and (in_container() or not args.no_notify) and not enabled[key]:
             status = "disabled"
         elif enabled[key]:
             try:
@@ -173,7 +173,7 @@ def _execute(args, paths):
                 status = "failed"
         results[key] = status
         if key == "notify" and status == "disabled":
-            lines.append("通知 無効（PHA_NOTIFY=0）")
+            lines.append("通知 無効（コンテナ）" if in_container() else "通知 無効（PHA_NOTIFY=0）")
             continue
         lines.append(f"{label} {STATUS[status]} {detail}".rstrip())
 

@@ -135,3 +135,39 @@ def test_aggregate():
         plot.heart_rate_figure(rows, resolution="raw", end="2026-02-01").data[0].type
         == "scattergl"
     )
+
+
+def test_heart_rate_by_week_matches_whole_range():
+    import datetime as dt
+
+    import pandas as pd
+
+    # Every minute for 20 days, with a 30-minute gap and a time zone change.
+    utc = pd.date_range("2026-01-01", "2026-01-21", freq="1min", tz="UTC", inclusive="left")
+    utc = utc[(utc < "2026-01-09 03:00") | (utc > "2026-01-09 03:30")]
+    offset = pd.Series(["0s"] * len(utc))
+    offset[utc >= "2026-01-15"] = "-3600s"
+    seconds = offset.str.removesuffix("s").astype(int)
+    rows = pd.DataFrame({
+        "time_utc": utc,
+        "utc_offset": offset,
+        "local_time": utc.tz_localize(None) + pd.to_timedelta(seconds, unit="s"),
+        "value": (60 + (pd.Series(range(len(utc))) % 37)).astype(float),
+    })
+    loaded = []
+
+    def load(first, last):
+        loaded.append((first, last))
+        day = rows.local_time.dt.date
+        return rows[(day >= first) & (day <= last)].reset_index(drop=True)
+
+    start, end = dt.date(2026, 1, 1), dt.date(2026, 1, 19)
+    whole = plot.heart_rate_figure(load(start, end), start=start, end=end)
+    loaded.clear()
+    weekly = plot.heart_rate_by_week(load, start, end)
+    assert loaded == [(dt.date(2026, 1, 1), dt.date(2026, 1, 7)),
+                      (dt.date(2026, 1, 8), dt.date(2026, 1, 14)),
+                      (dt.date(2026, 1, 15), dt.date(2026, 1, 19))]
+    assert weekly.layout.title.text == whole.layout.title.text
+    for a, b in zip(whole.data, weekly.data, strict=True):
+        assert list(a.x) == list(b.x) and list(a.y) == list(b.y)

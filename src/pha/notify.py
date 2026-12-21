@@ -6,6 +6,8 @@ import subprocess
 import sys
 from typing import Literal
 
+from .config import in_container
+
 _TOAST = """
 [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime] > $null
 [Windows.UI.Notifications.ToastNotification, Windows.UI.Notifications, ContentType=WindowsRuntime] > $null
@@ -24,7 +26,7 @@ def _quote(text):
 
 
 def send(title, message, *, open_path=None) -> Literal["sent", "unavailable", "disabled", "failed"]:
-    if os.getenv("PHA_NOTIFY") == "0":
+    if in_container() or os.getenv("PHA_NOTIFY") == "0":
         return "disabled"
     try:
         message = message[:200]

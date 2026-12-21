@@ -1,6 +1,9 @@
 """Register the current user's daily job with the OS scheduler."""
 
 import argparse
+from datetime import UTC, datetime, time, timedelta
+import signal
+from time import sleep
 import json
 import os
 from pathlib import Path
@@ -307,10 +310,74 @@ def _execute(args, emit):
         return 1
 
 
+def loop_settings():
+    try:
+        clock = _time(os.getenv("PHA_DAILY_TIME", "07:30"))
+    except argparse.ArgumentTypeError as exc:
+        raise ValueError(f"PHA_DAILY_TIME: {exc}") from None
+    weekly = os.getenv("PHA_WEEKLY", "auto")
+    if weekly not in ("auto", "always", "never"):
+        raise ValueError("PHA_WEEKLY は auto, always, never から選んでください")
+    return time.fromisoformat(clock), weekly
+
+
+def last_date(data, zone):
+    try:
+        state = json.loads((data / "state/daily.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    if not isinstance(state, dict) or not isinstance(state.get("last_run_utc"), str):
+        raise ValueError("前回の実行日時が不明です")
+    return datetime.fromisoformat(state["last_run_utc"]).astimezone(zone).date()
+
+
+def next_run(now, clock, last):
+    day = now.date()
+    if last == day:
+        day += timedelta(days=1)
+    target = datetime.combine(day, clock, now.tzinfo)
+    # Resolve a skipped spring hour and compare instants across the autumn fold.
+    target = target.astimezone(UTC).astimezone(now.tzinfo)
+    return now if target.timestamp() <= now.timestamp() else target
+
+
+def _terminate(signum, frame):
+    raise SystemExit(0)
+
+
+def _loop(args):
+    from . import daily, resources
+
+    signal.signal(signal.SIGTERM, _terminate)
+    try:
+        zone = resources.local_zone()
+        clock, weekly = loop_settings()
+        data = config.get_paths().data_dir
+        job = argparse.Namespace(no_sync=False, no_notify=False, dry_run=False, weekly=weekly)
+        attempted = None
+        while True:
+            now = datetime.now(zone)
+            last = last_date(data, zone)
+            target = next_run(now, clock, attempted if attempted == now.date() else last)
+            delay = target.timestamp() - now.timestamp()
+            if delay > 0:
+                print(f"次回の実行予定 {target:%Y-%m-%d %H:%M %Z}", flush=True)
+                sleep(delay)
+                continue  # Check for a manual run while sleeping.
+            print(f"毎朝の処理を開始 {now:%Y-%m-%d %H:%M %Z}", flush=True)
+            attempted = now.date()  # Avoid a tight loop if saving the state fails.
+            code, lines = daily.execute(job)
+            print(*lines, f"終了コード {code}", sep="\n", flush=True)
+    except (OSError, ValueError, LookupError) as exc:
+        print(f"定期実行を開始・継続できません。時刻・地域・実行記録を確認してください（{type(exc).__name__}）")
+        return 1
+
+
 def register(subparsers):
     parser = subparsers.add_parser("schedule", help="日次処理の定期実行")
     parser.set_defaults(handler=_handle)
     actions = parser.add_subparsers(dest="action", required=True)
+    actions.add_parser("run", help="毎日の処理を常駐して実行します").set_defaults(handler=_loop)
     install = actions.add_parser("install",
                                  help="毎日の実行時刻と週次レポートの設定を登録・更新します")
     install.add_argument("--time", type=_time, default="07:30",
