@@ -21,6 +21,7 @@ def test_dashboard(app, monkeypatch):
     monkeypatch.setitem(sys.modules, "pha.quality", None)
     at.run()
     assert not at.exception
+    assert any(b.label == "テストメールを送る" for b in at.button)
     assert [t.label for t in at.tabs] == [
         "概要",
         "心拍数",
@@ -91,6 +92,7 @@ def test_cli(monkeypatch, capsys):
             "run",
             str(dashboard.APP),
             "--server.address=localhost",
+            "--client.toolbarMode=viewer",
             "--server.port",
             "8765",
         ]
@@ -350,3 +352,56 @@ def test_report_actions(app, monkeypatch):
     click("振り返る")
     assert daily.call_count == 1
     assert any("95%区間" in m.value for m in at.tabs[6].markdown)
+
+
+def test_mobile(app, monkeypatch):
+    import sqlite3
+    from pha.config import get_paths
+    from pha.dashboard.access import access_key
+
+    at, path = app
+    monkeypatch.setenv("PHA_DASHBOARD_LAN", "1")
+    at.query_params.update(view="record", date="2020-01-01")
+    at.run()
+    assert at.error[0].value == "アクセス鍵が必要です" and not at.tabs
+    at.query_params["key"] = access_key(get_paths())
+    at.run()
+    assert not at.exception and not at.tabs
+    assert str(at.date_input[0].value) == "2020-01-01"
+    at.number_input[0].set_value(88.0)
+    at.button[0].click().run()
+    assert at.success[0].value == "保存しました"
+    with sqlite3.connect(path) as db:
+        assert db.execute("select amount from events where date='2020-01-01'").fetchall() == [(88,)]
+    access_key(get_paths(), rotate=True)
+    at.run()
+    assert at.error
+
+
+def test_mobile_existing(app):
+    import sqlite3
+    from pha import events
+
+    at, path = app
+    with sqlite3.connect(path) as db:
+        events.add_event(db, "caffeine", "2020-01-01", "10:00", 95)
+        events.add_event(db, "custom", "2020-01-01", note="other")
+        for kind in ("exercise_note", "nap_note"):
+            events.add_event(db, kind, "2020-01-01", amount=23)
+        db.execute("""INSERT INTO sessions VALUES ('exercise','test-key','2020-01-01T01:00:00Z',
+            '2020-01-01T01:30:00Z','0s','0s','HIKING',NULL,NULL,'test')""")
+    at.query_params.update(view="record", date="2020-01-01")
+    at.run()
+    assert at.selectbox[0].value == 95
+    assert at.subheader[0].value == "機器のデータから分かったこと（入力不要）"
+    assert any("ハイキング" in t.value for t in at.text)
+    assert len(at.number_input) == 1
+    assert at.time_input[0].value.hour == 10
+    at.text_area[0].set_value("test")
+    at.checkbox[0].check()
+    at.button[0].click().run()
+    assert not at.exception
+    with sqlite3.connect(path) as db:
+        saved = events.list_events(db, "2020-01-01", "2020-01-01")
+        assert sorted(saved.kind) == ["caffeine", "custom", "exercise_note", "late_meal", "nap_note", "note"]
+

@@ -15,6 +15,7 @@ APP = Path(__file__).resolve().with_name("app.py")
 def register(subparsers):
     parser = subparsers.add_parser("dashboard")
     parser.add_argument("--port", type=int)
+    parser.add_argument("--lan", action="store_true")
     parser.add_argument("--demo", action="store_true")
     parser.set_defaults(handler=_run)
 
@@ -32,15 +33,23 @@ def _run(args):
         "streamlit",
         "run",
         str(APP),
-        "--server.address=localhost",
+        "--server.address=0.0.0.0" if args.lan else "--server.address=localhost",
+        "--client.toolbarMode=viewer",
     ]
+    if args.lan:
+        cmd.extend(["--server.headless=true", "--client.showErrorDetails=none"])
     if args.port is not None:
         cmd.extend(["--server.port", str(args.port)])
     if not args.demo:
+        if args.lan:
+            from pha.config import get_paths
+            from .access import access_key
+            access_key(get_paths())
+            return subprocess.call(cmd, env={**os.environ, "PHA_DASHBOARD_LAN": "1"})
         return subprocess.call(cmd)
 
     from pha.demo import make_demo_db
 
     with TemporaryDirectory() as root:
         make_demo_db(Path(root) / "db" / DB_FILENAME)
-        return subprocess.call(cmd, env={**os.environ, "PHA_DATA_DIR": root, "PHA_OUTPUT_DIR": root, "PHA_DASHBOARD_DEMO": "1"})
+        return subprocess.call(cmd, env={**os.environ, "PHA_DATA_DIR": root, "PHA_OUTPUT_DIR": root, "PHA_DASHBOARD_DEMO": "1", "PHA_DASHBOARD_LAN": str(int(args.lan))})

@@ -10,7 +10,8 @@ import sys
 
 import streamlit as st
 
-from pha import __version__, auth, events, fmt, ingest, schedule
+from pha import __version__, auth, events, fmt, ingest, mail, schedule
+from pha.dashboard.access import access_key, local_url
 from pha.labels import NAMES
 from pha.schema import DB_FILENAME
 from pha.resources import local_zone
@@ -62,7 +63,7 @@ def account(paths):
         confirm = st.checkbox("保存したトークンを削除する")
         if st.button("サインアウト", disabled=not confirm):
             auth.logout(paths)
-            st.session_state.pop("login_url", None)
+            st.session_state.pop("login", None)
             refresh("サインアウトしました。")
     else:
         st.text("未サインイン")
@@ -75,24 +76,84 @@ def account(paths):
     try:
         cfg = auth._client(paths)
         if st.button("サインイン"):
-            st.session_state.login_url = auth.start_login(paths)
-        if "login_url" in st.session_state:
-            st.link_button("Google で許可する（新しいタブ）", st.session_state.login_url)
-            with st.form("callback", clear_on_submit=True):
-                url = st.text_input("許可後の転送先 URL（ページが開かなくてもアドレスをコピー）", type="password")
-                if st.form_submit_button("完了"):
-                    auth.complete_login(paths, url)
-                    del st.session_state.login_url
-                    st.session_state.pop("sync_result", None)
-                    refresh("サインインしました。")
-        if not cfg["is_web"] and st.button("ブラウザでの許可を待ち受ける"):
-            with st.spinner(f"ブラウザで許可してください（最長{fmt.duration(2)}）"):
-                auth._loopback(paths, cfg, 120, lambda url: st.link_button("Google を開く", url))
-            st.session_state.pop("login_url", None)
-            st.session_state.pop("sync_result", None)
-            refresh("サインインしました。")
+            st.session_state.login = ("account", auth.start_login(paths))
+        login_flow(paths, cfg, "account", auth.DEFAULT_SCOPES)
     except (auth.AuthError, OSError, ValueError):
         st.error("サインインできませんでした。設定ファイルと許可を確認し、時間切れの場合はやり直してください。")
+
+
+def login_flow(paths, cfg, place, scopes):
+    """Show the link and both ways to finish, next to the button that started it."""
+    pending = st.session_state.get("login")
+    if not pending or pending[0] != place:
+        return
+    st.link_button("Google で許可する（新しいタブ）", pending[1])
+    st.caption("許可したあと「このサイトにアクセスできません」と表示されるのは正常です。"
+               "そのページのアドレス欄の URL をすべてコピーし、下の欄に貼り付けて「完了」を押してください。"
+               "URL は数分で無効になるので、早めに貼り付けてください。")
+    with st.form(f"callback_{place}", clear_on_submit=True):
+        url = st.text_input("許可後の転送先 URL（ページが開かなくてもアドレスをコピー）", type="password")
+        if st.form_submit_button("完了"):
+            auth.complete_login(paths, url)
+            finished()
+    if not cfg["is_web"] and st.button("ブラウザでの許可を待ち受ける", key=f"wait_{place}"):
+        with st.spinner(f"ブラウザで許可してください（最長{fmt.duration(2)}）"):
+            auth._loopback(paths, cfg, 120, lambda url: st.link_button("Google を開く", url), scopes=scopes)
+        finished()
+
+
+def finished():
+    st.session_state.pop("login", None)
+    st.session_state.pop("sync_result", None)
+    refresh("サインインしました。")
+
+
+def email_settings(paths):
+    st.subheader("メール")
+    token = mail.identity(paths)
+    try:
+        cfg = mail.settings(paths)
+        st.text("自動送信 " + ("有効" if cfg["enabled"] else "無効"))
+        st.text("宛先 " + token.get("email", "未取得"))
+        st.text("gmail.send " + ("許可あり" if auth.has_mail_scope(token) else "許可なし"))
+        if not mail.ready(token):
+            st.info(mail.LOGIN)
+        elif cfg["enabled"] and cfg.get("account") != token["email"]:
+            st.warning("アカウントが変わったため送信を停止しています。設定を保存し直してください。")
+        if st.button("メール送信の権限を追加してサインイン"):
+            st.session_state.login = ("mail", auth.start_login(paths, auth.MAIL_SCOPES))
+        try:
+            if st.session_state.get("login", ("",))[0] == "mail":
+                login_flow(paths, auth._client(paths), "mail", auth.MAIL_SCOPES)
+        except (auth.AuthError, OSError, ValueError):
+            st.error("サインインできませんでした。Gmail API の有効化と「データアクセス」の設定を確認し、やり直してください。")
+        st.caption("同じ Wi-Fi の機器から開けます。外出先では使えません。通信は暗号化されません。鍵付きリンクを他人に転送しないでください。macOS のファイアウォールが受信許可を求める場合があります。")
+        if os.getenv("PHA_DASHBOARD_LAN") == "1":
+            base = (cfg.get("mobile_url") or local_url()).rstrip("/")
+            st.text("ブックマーク用のアドレス（スマホと Mac のブラウザで登録してください）")
+            st.code(f"{base}/?key={access_key(paths)}", language=None)
+        if st.button("アクセス鍵を再生成"):
+            st.session_state.dashboard_key = access_key(paths, rotate=True)
+            st.success("古いリンクは無効になりました。")
+        with st.form("mail"):
+            for key, label in (("daily", "日次レポート"), ("weekly", "週次レポート"),
+                               ("expiry", "期限切れのお知らせ（期限が分かる場合に事前通知）")):
+                cfg[key] = st.checkbox(label, value=cfg[key])
+            cfg["dashboard_url"] = st.text_input("ダッシュボードの URL", cfg["dashboard_url"])
+            cfg["mobile"] = st.checkbox("スマホから記録する（家の Wi-Fi）", cfg["mobile"])
+            cfg["mobile_url"] = st.text_input("スマホ用の URL（空欄なら自動）", cfg["mobile_url"], placeholder=local_url())
+            enable = st.form_submit_button("保存して有効化", disabled=not mail.ready(token))
+            disable = st.form_submit_button("無効化")
+            if enable or disable:
+                mail.save(paths, dict(cfg, enabled=enable))
+                refresh("メール設定を保存しました。")
+        if st.button("テストメールを送る", disabled=not mail.ready(token)):
+            mail.send_test(paths)
+            st.success("テストメールを送信しました。")
+    except mail.MailError as exc:
+        st.error(str(exc))
+    except auth.AuthError:
+        st.error("サインイン用ファイルとメール設定を確認してください。")
 
 
 def ai(paths):
@@ -174,9 +235,18 @@ def routine(paths):
             st.error("登録を変更できません。定期実行のサービスと権限を確認してください。")
         else:
             refresh(output)
+    st.write("ダッシュボードを常に起動（家の Wi-Fi から記録）")
+    st.caption("同じ Wi-Fi 内でのみ使用してください。macOS で受信許可を求められることがあります。手動起動中の同じポートは登録後に停止してください。")
+    for action, label in (("install", "常時起動を登録"), ("uninstall", "常時起動を解除")):
+        if st.button(label, disabled=demo):
+            code, output, _ = schedule.execute(Namespace(action=action, dashboard=True, dry_run=False))
+            if code:
+                st.error("常時起動の設定を変更できません。")
+            else:
+                refresh(output)
     st.subheader("毎朝の処理を今すぐ実行")
     sync = st.checkbox("同期を含める", True)
-    notify = st.checkbox("通知する", True)
+    notify = st.checkbox("デスクトップに通知する", True)
     st.caption("上で選んだ週次レポートの設定を使います。AI への送信はありません。")
     if st.button("毎朝の処理を今すぐ実行"):
         with st.spinner("毎朝の処理を実行中…"):
@@ -206,7 +276,7 @@ def transfer(paths):
 def render(paths, available=True):
     if message := st.session_state.pop("notice", None):
         st.text(message)
-    for section in [account, ai, routine, transfer]:
+    for section in [account, ai, email_settings, routine, transfer]:
         if not available and section in (ai, routine):
             continue
         try:

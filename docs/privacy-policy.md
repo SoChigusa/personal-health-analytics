@@ -1,11 +1,11 @@
 # プライバシー ポリシー
 
 対象：Personal Health Analytics（以下「本アプリ」）
-最終更新：2026年12月20日
+最終更新：2026年12月20日（家庭内ネットワークでの利用について追記）
 
 ## English summary
 
-Personal Health Analytics is a personal, non-commercial tool that runs only on the user's own computer. It reads the user's own data from the Google Health API with read-only access and stores it locally. The developer does not operate any server and does not receive, collect, sell or share any user data. Data is sent to a third party only when the user explicitly enables an optional AI explanation feature, and then only aggregated daily or weekly values are sent to the AI service the user chooses. Access can be revoked at any time from the Google Account permissions page.
+Personal Health Analytics is a personal, non-commercial tool that runs only on the user's own computer. It reads the user's own data from the Google Health API with read-only access and stores it locally. The developer does not operate any server and does not receive, collect, sell or share any user data. Optional Gmail delivery uses openid and email to identify the verified address and gmail.send to send reports only from the user to themselves. It never reads inbox messages. Data is sent to an artificial intelligence (AI) provider only when the user explicitly enables an optional AI explanation feature, and then only aggregated daily or weekly values are sent to the AI service the user chooses. Home network access is off by default. It requires a secret link and uses unencrypted HTTP (Hypertext Transfer Protocol). Access can be revoked at any time from the Google Account permissions page.
 
 ## 1. 本アプリについて
 
@@ -13,7 +13,7 @@ Personal Health Analytics is a personal, non-commercial tool that runs only on t
 
 ## 2. Google から取得するデータ
 
-利用者が Google アカウントでサインインして許可した場合に限り、Google Health API から利用者本人のデータを読み取ります。書き込みや削除は行いません。許可を求める範囲（スコープ）は次の4つで、いずれも読み取り専用です。
+利用者が Google アカウントでサインインして許可した場合に限り、Google Health API から利用者本人のデータを読み取ります。書き込みや削除は行いません。健康データについて許可を求める範囲（スコープ）は次の4つで、いずれも読み取り専用です。
 
 | スコープ | 取得する主なデータ |
 |---|---|
@@ -26,13 +26,16 @@ Google API から受け取ったデータの利用と他のアプリへの転送
 
 ## 3. 保存場所
 
-取得したデータ、集計結果、レポート、利用者が入力した生活習慣の記録は、利用者のパソコン上の本アプリのフォルダ（既定では `data/` と `output/`）にだけ保存します。サインインに使うトークンもパソコン上（`data/secrets/`）に保存します。これらを本アプリが外部のサーバーへ自動的に送ることはありません。
+取得したデータ、集計結果、レポート、利用者が入力した生活習慣の記録は、利用者のパソコン上の本アプリのフォルダ（既定では `data/` と `output/`）に保存します。サインインに使うトークンもパソコン上（`data/secrets/`）に保存します。メール用に取得したアドレスもトークンと同じ場所に保存します。送信したメールは Gmail にも残ります。手元のファイルを削除しても Gmail のメールは消えません。
+
+家庭内ネットワークでダッシュボードを公開する機能は既定で無効です。有効にすると、同じネットワークの機器からアクセス鍵で保護された健康データと設定を開けます。通信は HTTP（Hypertext Transfer Protocol）で暗号化されないため、鍵や入力内容を第三者に読み取られるおそれがあります。スマホ用のリンクをメールに含める場合、鍵は Gmail にも保存されます。鍵付きリンクを他人に転送しないでください。
 
 ## 4. 外部への送信
 
 本アプリが通信する相手は次のとおりです。
 
 - **Google**：サインインと、Google Health API からのデータの取得のため。
+- **Gmail（任意）**：メール用の追加サインイン時に `openid` と `email` で本人の確認済みメールアドレスを取得します。`gmail.send` は送信専用で、受信メールは読みません。利用者が有効にした日次・週次レポートや期限のお知らせ、明示的に依頼したテストメールを、利用者のアカウントから本人宛てにだけ送ります。自動送信は既定で無効です。
 - **利用者が選んだ AI サービス（任意）**：レポートに AI による説明を付ける機能は、既定では無効です。利用者が送信先を選んで同意し、説明を求めたときにだけ、日次または週次の集計値を送ります。測定点ごとの生データ、個人や機器の識別子、位置情報、手入力のメモは送りません。送られたデータは、その AI サービスのプライバシー ポリシーに従って扱われます。手元のパソコンで動く AI を選んだ場合、外部には送信しません。
 
 ## 5. データの削除とアクセスの取り消し

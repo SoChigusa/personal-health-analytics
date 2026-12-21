@@ -147,3 +147,11 @@ def test_missing_crontab(run, capsys, action, code):
         "crontab が見つかりません。cron をインストールするか、"
         "systemd のタイマーなど別の方法で pha daily を定期実行してください"
     )
+
+
+def test_dashboard_job(run, monkeypatch):
+    monkeypatch.setattr(s.sys, "platform", "darwin")
+    assert invoke("install", "--dashboard") == 0
+    job = plistlib.loads((Path.home() / "Library/LaunchAgents/io.github.pha.dashboard.plist").read_bytes())
+    assert job["KeepAlive"] and job["RunAtLoad"]
+    assert job["ProgramArguments"][-4:] == ["dashboard", "--lan", "--port", "8501"]

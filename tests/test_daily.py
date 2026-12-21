@@ -48,6 +48,7 @@ def test_monday_and_repeat(setup):
     assert target.exists() and target.with_suffix(".md").exists()
     state = json.loads((paths.data_dir / "state/daily.json").read_text())
     assert state["stages"].pop("notify") == "sent"
+    assert state["stages"].pop("mail") == "disabled"
     assert set(state["stages"].values()) == {"success"}
     assert state["last_notified_date"] == target.stem.removeprefix("daily-")
     assert list(target.parent.glob("weekly-*.html"))
@@ -116,3 +117,22 @@ def test_retry_notification(setup, monkeypatch, capsys, status, code, label):
     assert run("--weekly", "never") == 0
     assert run("--no-notify", "--weekly", "never") == 0
     send.assert_called_once()
+
+
+def test_mail_once(setup, monkeypatch):
+    paths, _, notify = setup
+    demo.make_demo_db(paths.db_dir / DB_FILENAME, days=15)
+    send = Mock(side_effect=[daily.mail.MailError("private"), None])
+    monkeypatch.setattr(daily.mail, "send", send)
+    assert run() == 0
+    monkeypatch.setattr(daily.mail, "settings", lambda p: dict(daily.mail.DEFAULT, enabled=True))
+    assert run("--dry-run") == 0
+    send.assert_not_called()
+    assert run() == 1
+    assert "private" not in (paths.data_dir / "logs/daily-20260105.log").read_text()
+    assert run() == 0
+    assert "週次レポート" in send.call_args.args[1][1]
+    assert run() == 0
+    assert send.call_count == 2
+    notify.assert_called_once()
+    assert json.loads((paths.data_dir / "state/daily.json").read_text())["stages"]["mail"] == "skipped"

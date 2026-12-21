@@ -102,7 +102,7 @@ RULES = [
     ("recovery_low_streak", _recovery, "強い運動を控えめにし、睡眠時間を確保する日をつくる"),
     ("late_exercise", _late, "運動を少し早い時間に"),
     ("candidate_followup", _candidate, "この傾向を確かめる試しを計画する"),
-    ("log_more", _log, "気になる習慣を1〜2種類記録してみる"),
+    ("log_more", _log, "カフェイン、飲酒、遅い食事、ストレス、体調から1〜2種類を選んで記録してみる"),
 ]
 
 

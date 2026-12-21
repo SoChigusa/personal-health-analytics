@@ -29,6 +29,8 @@ def _command(weekly):
     python = Path(sys.executable).absolute()  # Keep the venv symlink.
     exe = python.with_name("pha.exe" if sys.platform == "win32" else "pha")
     cmd = [str(exe)] if exe.is_file() and os.access(exe, os.X_OK) else [str(python), "-m", "pha"]
+    if weekly is None:
+        return cmd + ["dashboard", "--lan", "--port", "8501"]
     return cmd + ["daily", "--weekly", weekly]
 
 
@@ -44,11 +46,16 @@ def _status(registered, time, emit):
 
 
 def _mac(args, cwd, env, data, emit):
-    path = Path.home() / "Library/LaunchAgents" / (LABEL + ".plist")
+    dashboard = getattr(args, "dashboard", False)
+    label = "io.github.pha.dashboard" if dashboard else LABEL
+    path = Path.home() / "Library/LaunchAgents" / (label + ".plist")
     domain = f"gui/{os.getuid()}"
     remove = ["launchctl", "bootout", domain, str(path)]
     if args.action == "status":
-        loaded = _run(["launchctl", "print", f"{domain}/{LABEL}"], check=False)
+        loaded = _run(["launchctl", "print", f"{domain}/{label}"], check=False)
+        if dashboard:
+            emit("ダッシュボード " + ("登録済み" if not loaded.returncode else "未登録"))
+            return
         time = None
         if path.exists():
             interval = plistlib.loads(path.read_bytes())["StartCalendarInterval"]
@@ -64,19 +71,23 @@ def _mac(args, cwd, env, data, emit):
         return
     if args.action == "uninstall":
         if path.exists():
-            _bootout(remove, domain)
+            _bootout(remove, domain, label)
             path.unlink()
         return
 
-    hour, minute = map(int, args.time.split(":"))
+    if dashboard:
+        trigger = dict(RunAtLoad=True, KeepAlive=True)
+    else:
+        hour, minute = map(int, args.time.split(":"))
+        trigger = dict(StartCalendarInterval=dict(Hour=hour, Minute=minute))
     logs = data / "logs"
     content = plistlib.dumps(dict(
-        Label=LABEL, ProgramArguments=_command(args.weekly),
-        StartCalendarInterval=dict(Hour=hour, Minute=minute),
+        Label=label, ProgramArguments=_command(None if dashboard else args.weekly),
+        **trigger,
         WorkingDirectory=str(cwd),
         EnvironmentVariables=dict(env, PATH="/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin"),
-        StandardOutPath=str(logs / "launchd.out"),
-        StandardErrorPath=str(logs / "launchd.err"),
+        StandardOutPath=os.devnull if dashboard else str(logs / "launchd.out"),
+        StandardErrorPath=os.devnull if dashboard else str(logs / "launchd.err"),
     ))
     bootstrap = ["launchctl", "bootstrap", domain, str(path)]
     fallback = ["launchctl", "load", "-w", str(path)]
@@ -89,15 +100,15 @@ def _mac(args, cwd, env, data, emit):
     path.parent.mkdir(parents=True, exist_ok=True)
     logs.mkdir(parents=True, exist_ok=True)
     if path.exists():
-        _bootout(remove, domain)
+        _bootout(remove, domain, label)
     path.write_bytes(content)
     if _run(bootstrap, check=False).returncode:
         _run(fallback)
 
 
-def _bootout(cmd, domain):
+def _bootout(cmd, domain, label):
     if _run(cmd, check=False).returncode:
-        if not _run(["launchctl", "print", f"{domain}/{LABEL}"], check=False).returncode:
+        if not _run(["launchctl", "print", f"{domain}/{label}"], check=False).returncode:
             raise RuntimeError("launchd の登録を解除できません")
 
 
@@ -173,9 +184,14 @@ def _linux(args, cwd, env, data, emit):
 
 
 def _windows(args, cwd, env, data, emit):
+    dashboard = getattr(args, "dashboard", False)
+    task = "PersonalHealthDashboard" if dashboard else TASK
     if args.action == "status":
         query = ["schtasks", "/Query", "/TN"]
-        result = _run(query + [TASK, "/XML"], check=False)
+        result = _run(query + [task, "/XML"], check=False)
+        if dashboard:
+            emit("ダッシュボード " + ("登録済み" if not result.returncode else "未登録"))
+            return
         time = None
         if not result.returncode:
             root = ET.fromstring(result.stdout)
@@ -187,15 +203,15 @@ def _windows(args, cwd, env, data, emit):
             emit(WARNING)
         return
     if args.action == "uninstall":
-        _run(["schtasks", "/Delete", "/TN", TASK, "/F"])
+        _run(["schtasks", "/Delete", "/TN", task, "/F"])
         return
     # /TR has no working directory or environment options.
     action = subprocess.list2cmdline([
         sys.executable, "-m", "pha.schedule", str(cwd),
         env.get("PHA_DATA_DIR", ""), env.get("PHA_OUTPUT_DIR", ""),
-        *_command(args.weekly),
+        *_command(None if dashboard else args.weekly),
     ])
-    cmd = ["schtasks", "/Create", "/TN", TASK, "/SC", "DAILY", "/ST", args.time,
+    cmd = ["schtasks", "/Create", "/TN", task, "/SC", *(["ONLOGON"] if dashboard else ["DAILY", "/ST", args.time]),
            "/TR", action, "/F"]
     if args.dry_run:
         emit(subprocess.list2cmdline(cmd))
@@ -215,7 +231,7 @@ def _last_run(data, emit):
 
 
 STAGES = {"sync": "差分同期", "daily": "日次レポート", "weekly": "週次レポート",
-          "suggest": "提案の更新", "notify": "通知"}
+          "suggest": "提案の更新", "notify": "通知", "mail": "メール"}
 RESULTS = {"success": "成功", "skipped": "省略", "failed": "失敗", "auth_error": "再ログインが必要",
            "sent": "送信", "unavailable": "利用不可", "disabled": "無効"}
 
@@ -259,8 +275,17 @@ def _execute(args, emit):
         if backend is None:
             raise ValueError(f"未対応の OS {sys.platform}")
         data = paths.data_dir.absolute()
+        dashboard = getattr(args, "dashboard", False)
+        manual = "ダッシュボードは pha dashboard --lan --port 8501 で手動で起動してください。"
+        if dashboard and backend is _linux:
+            emit(manual)
+            return 0
+        if args.action == "status" and backend is not _linux:
+            backend(argparse.Namespace(action="status", dashboard=True), cwd, env, data, emit)
         try:
             backend(args, cwd, env, data, emit)
+            if backend is _linux and args.action == "status":
+                emit(manual)
         except FileNotFoundError as exc:
             if backend is not _linux or exc.filename not in (None, "crontab"):
                 raise
@@ -275,7 +300,7 @@ def _execute(args, emit):
         elif args.action == "uninstall":
             emit("定期実行を解除しました")
         elif not args.dry_run:
-            emit(f"毎日 {args.time} に登録しました")
+            emit("ダッシュボードを登録しました" if dashboard else f"毎日 {args.time} に登録しました")
         return 0
     except (OSError, ValueError, RuntimeError, ET.ParseError, plistlib.InvalidFileException) as exc:
         emit(f"定期実行の処理に失敗しました {exc}", file=sys.stderr)
@@ -296,8 +321,12 @@ def register(subparsers):
                          help="登録内容を表示し、設定は変更しません")
     actions.add_parser("status",
                        help="登録状況と前回の実行結果を表示します")
-    actions.add_parser("uninstall",
+    uninstall = actions.add_parser("uninstall",
                        help="定期実行を解除します")
+
+    for command in (install, uninstall):
+        command.add_argument("--dashboard", action="store_true", help="ダッシュボードの常時起動を対象にします")
+
 
 if __name__ == "__main__":
     # Windows Task Scheduler passes these as separate arguments, without cmd.exe.

@@ -5,15 +5,15 @@ from datetime import UTC, datetime
 import json
 import os
 
-from . import anomaly, auth, fetch, ingest, notify, report, resources, suggest, sync
+from . import anomaly, auth, fetch, ingest, mail, notify, report, resources, suggest, sync
 from .config import get_paths
 
 LOGIN = "再ログインが必要です：pha auth login を実行してください"
 LABELS = dict(sync="差分同期", daily="日次レポート", weekly="週次レポート",
-              suggest="提案の更新", notify="通知")
+              suggest="提案の更新", notify="通知", mail="メール")
 STATUS = dict(success="成功", failed="失敗", skipped="省略", auth_error=LOGIN,
               sent="成功", unavailable="利用不可（通知の手段が見つかりません）",
-              disabled="無効（PHA_NOTIFY=0）")
+              disabled="無効")
 
 
 def _sync(paths, zone, progress=None):
@@ -95,16 +95,22 @@ def _execute(args, paths):
     weekly = args.weekly == "always" or (args.weekly == "auto" and today.weekday() == 0)
     enabled = dict(sync=not args.no_sync, daily=True, weekly=weekly, suggest=True,
                    notify=not args.no_notify and os.getenv("PHA_NOTIFY") != "0")
+    try:
+        cfg = mail.settings(paths)
+    except (auth.AuthError, mail.MailError):
+        cfg = None
+    enabled["mail"] = cfg is None or cfg["enabled"]
     if args.dry_run:
         return 0, [label + (" 実行予定" if enabled[key] else " 省略")
                    for key, label in LABELS.items()]
     state_path = paths.data_dir / "state" / "daily.json"
     log = paths.data_dir / "logs" / f"daily-{today:%Y%m%d}.log"
     results = {}
-    state = dict(last_run_utc=now.isoformat(), stages=results, last_notified_date=None)
+    state = dict(last_run_utc=now.isoformat(), stages=results, last_notified_date=None, last_mailed_date=None)
     lines = []
     try:
         previous = json.loads(state_path.read_text(encoding="utf-8"))
+        state["last_mailed_date"] = previous.get("last_mailed_date")
         state["last_notified_date"] = previous.get("last_notified_date")
     except FileNotFoundError:
         pass
@@ -112,10 +118,12 @@ def _execute(args, paths):
         results["read_state"] = "failed"
         lines.append("前回の状態の読み込み 失敗")
 
-    summary = target = count = None
+    week = summary = target = count = None
     for key, label in LABELS.items():
         status, detail = "skipped", ""
-        if key == "notify" and not args.no_notify and not enabled[key]:
+        if key == "mail" and not enabled[key]:
+            status = "disabled"
+        elif key == "notify" and not args.no_notify and not enabled[key]:
             status = "disabled"
         elif enabled[key]:
             try:
@@ -128,6 +136,18 @@ def _execute(args, paths):
                     detail = str(path)
                     if key == "daily":
                         summary, target = data, path
+                    else:
+                        week = data
+                elif key == "mail":
+                    if cfg is None:
+                        status = "failed"
+                    elif (not summary or results["sync"] == "auth_error" or
+                          summary["date"] <= (state["last_mailed_date"] or "")):
+                        status = "skipped"
+                    else:
+                        status = mail.deliver(paths, summary, week, cfg)
+                        if status == "success":
+                            state["last_mailed_date"] = summary["date"]
                 elif key == "suggest":
                     with closing(ingest.connect(paths)) as conn:
                         count = len(suggest.generate(conn))
@@ -152,6 +172,9 @@ def _execute(args, paths):
                 # Never persist exception text from network or database operations.
                 status = "failed"
         results[key] = status
+        if key == "notify" and status == "disabled":
+            lines.append("通知 無効（PHA_NOTIFY=0）")
+            continue
         lines.append(f"{label} {STATUS[status]} {detail}".rstrip())
 
     try:
@@ -179,7 +202,7 @@ def register(subparsers):
     parser.add_argument("--no-sync", action="store_true",
                         help="差分同期を省き、取り込み済みのデータを使います")
     parser.add_argument("--no-notify", action="store_true",
-                        help="再ログインの案内を含め、通知を省きます")
+                        help="デスクトップ通知を省きます（メールは別設定）")
     parser.add_argument("--weekly", choices=("auto", "always", "never"), default="auto",
                         help="週次レポートを作る日（auto は現地の月曜日のみ、always は毎回、never は作成なし。既定は auto）")
     parser.add_argument("--dry-run", action="store_true",

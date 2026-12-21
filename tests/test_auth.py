@@ -269,3 +269,20 @@ def test_http_handler_without_network(paths, browser, post, monkeypatch, capsys,
     else:
         post.assert_not_called()
         assert ("state" if mode == "mismatch" else "タイムアウト") in capsys.readouterr().err
+
+
+def test_mail_login_and_refresh(paths, post):
+    url = auth.start_login(paths, auth.MAIL_SCOPES)
+    query = parse_qs(urlsplit(url).query)
+    assert query["include_granted_scopes"] == ["true"]
+    assert set(query["scope"][0].split()) == set(auth.MAIL_SCOPES)
+    claims = b'{"email":"sample@example.org","email_verified":true}'
+    jwt = "h." + base64.urlsafe_b64encode(claims).decode().rstrip("=") + ".s"
+    body = post.return_value.json.return_value
+    body.update(scope=auth.GMAIL, id_token=jwt, expires_in=1)
+    auth.complete_login(paths, "code")
+    del body["id_token"], body["scope"]
+    token = auth.current_token(paths)
+    assert post.call_count == 2
+    assert token["email"] == "sample@example.org" and auth.has_mail_scope(token)
+    assert "id_token" not in token

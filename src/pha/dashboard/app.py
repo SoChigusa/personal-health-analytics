@@ -13,7 +13,7 @@ import streamlit as st
 
 from pha import baseline, events, fmt, plot, recovery, sleep_score
 from pha.config import get_paths
-from pha.dashboard import settings
+from pha.dashboard import settings, record
 from pha.dashboard import recovery_view as rv
 from pha.dashboard import sleep_view as sv
 from pha.labels import HR, LABELS, NAMES, WEAR_NOTE
@@ -460,10 +460,12 @@ def records(key):
         "記録は手元のデータベースにだけ保存され、再構築でも消えません。バックアップは pha log export で。"
     )
     today = datetime.now(local_zone()).date()
-    kind = st.selectbox("種類", list(events.KINDS), format_func=kind_name)
+    day = st.date_input("日付", today)
+    with connect(key) as db:
+        record.automatic(db, day)
+    kind = st.selectbox("種類", [k for k in events.KINDS if k not in events.AUTOMATIC], format_func=kind_name)
     spec = events.KINDS[kind]
     with st.form("record_" + kind, clear_on_submit=True):
-        day = st.date_input("日付", today)
         time = st.time_input("時刻（任意）", value=None, step=60)
         amount = None
         if spec.has_amount:
@@ -479,6 +481,8 @@ def records(key):
                 amount,
                 note,
             )
+    if st.button("前日の記録をまとめて入力", type="tertiary"):
+        record.navigate(True)
     st.subheader("直近30日の記録")
     with connect(key) as db:
         rows = events.list_events(db, today - timedelta(days=29), today)
@@ -538,9 +542,12 @@ def analysis(key, start, end):
         format_func=kind_name,
         placeholder="除外なし",
     )
-    st.caption("選んだイベントの当日と翌日、装着が20時間未満の日、短い夜を除きます。")
+    st.caption("選んだイベントの当日と翌日、装着が20時間未満の日、短い夜を除きます。移動を選ぶと時差の変化を検出した当日と翌日も除きます。")
     history = analysis_data(key, excluded)
     st.subheader("普段からの逸脱（表示期間）")
+    changes = history.tz_change.loc[pd.Timestamp(start):pd.Timestamp(end)]
+    if changes.eq(True).any():
+        st.caption("時差の変化を検出した日　" + "、".join(changes.index[changes.eq(True)].strftime("%Y-%m-%d")))
     rows = av.deviations(history, start, end)
     if rows:
         table(rows)
@@ -755,8 +762,12 @@ def explanation(paths, summary, kind):
 
 
 def main():
-    st.set_page_config(page_title="健康データ", layout="wide")
+    mobile = st.query_params.get("view") == "record"
+    st.set_page_config(page_title="健康データ", layout="centered" if mobile else "wide")
+    record.authorize(get_paths())
     path = (get_paths().db_dir / DB_FILENAME).resolve()
+    if mobile:
+        return record.render(path)
     st.sidebar.caption(f"保存先　{path}")
     paths = get_paths()
     if quality is not None:
