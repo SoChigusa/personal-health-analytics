@@ -286,3 +286,31 @@ def test_mail_login_and_refresh(paths, post):
     assert post.call_count == 2
     assert token["email"] == "sample@example.org" and auth.has_mail_scope(token)
     assert "id_token" not in token
+
+
+def test_health_token_excludes_mail_scopes(paths, post):
+    granted = " ".join(auth.MAIL_SCOPES)
+    expiry = (datetime.now(UTC) + timedelta(hours=1)).isoformat()
+    (paths.secrets_dir / "token.json").write_text(json.dumps(dict(
+        access_token="full-access", refresh_token="private-refresh", expiry=expiry,
+        scope=granted, token_type="Bearer")))
+    auth._health_tokens.clear()
+    post.return_value.json.return_value = dict(access_token="health-access", expires_in=3600)
+    assert auth.get_access_token(paths) == "health-access"
+    assert auth.get_access_token(paths) == "health-access"  # reused until it expires
+    assert post.call_count == 1
+    form = post.call_args.kwargs["data"]
+    assert form["grant_type"] == "refresh_token"
+    assert set(form["scope"].split()) == set(auth.DEFAULT_SCOPES)
+    # The stored grant keeps every scope for mail.
+    stored = json.loads((paths.secrets_dir / "token.json").read_text())
+    assert stored["access_token"] == "full-access" and stored["scope"] == granted
+
+
+def test_health_only_grant_uses_stored_token(paths, post):
+    expiry = (datetime.now(UTC) + timedelta(hours=1)).isoformat()
+    (paths.secrets_dir / "token.json").write_text(json.dumps(dict(
+        access_token="stored", refresh_token="r", expiry=expiry,
+        scope=" ".join(auth.DEFAULT_SCOPES), token_type="Bearer")))
+    assert auth.get_access_token(paths) == "stored"
+    post.assert_not_called()
