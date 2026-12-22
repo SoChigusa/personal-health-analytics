@@ -154,4 +154,4 @@ def test_sync_reports_unwritable_storage(tmp_path, monkeypatch):
             paths.db_dir.chmod(0o700)
     monkeypatch.setattr(daily, "storage_writable", lambda p: False)
     assert daily._sync(paths, None) == "readonly"
-    assert "PHA_UID" in daily.STATUS["readonly"]
+    assert "compose.yaml" in daily.STATUS["readonly"]

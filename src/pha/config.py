@@ -42,7 +42,7 @@ def in_container() -> bool:
 
 
 READONLY = ("データの保存先に書き込めません。フォルダの権限と、コンテナでは compose.yaml の "
-            "PHA_UID を確かめてください")
+            "user の番号（データの持ち主の番号）を確かめてください")
 
 
 def storage_writable(paths: Paths) -> bool:
