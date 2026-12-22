@@ -36,3 +36,4 @@ date	document	sha256	scan_candidates	summary
 2026-12-21	README.md	5567517c72d3d44d738613221bf446a2440550cc6e9b526848918ac3d0291e66	82	NAS移行手順へのリンク1文を通読、用語(NAS)の初出説明を確認
 2026-12-21	docs/scheduling.md	e8be72d9a83360e510984e805edc258a5bdb1474f9b5f960c97a531732bc1271	30	NAS利用時の案内1文を通読、用語とリンク先を確認
 2026-12-21	docs/nas.md	c3bc6672c945c928fd183d87126861499bfff4ed374d9bad6d7563430743e9fa	43	データのコピー先の注意を書き直し: NAS自体は問題ないこと、避けるのは他社クラウド経由とクラウドバックアップであることを明確化
+2026-12-22	docs/nas.md	da7f49c83b88907c66b293d5e2bd556f7201e8a6e850f928f448c53980ecbc7f	48	更新手順を書き直し: DSMの表記(構築)に統一、File Stationでの更新、compose.yamlの退避、pull_policy追加の案内、操作を続けて押したときの対処、実機確認状況を更新
