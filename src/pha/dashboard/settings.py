@@ -317,4 +317,8 @@ def render(paths, available=True):
         except (OSError, ValueError, csv.Error, sqlite3.Error, OverflowError):
             st.error("設定の読み込みまたは処理に失敗しました。")
     st.subheader("保存先とバージョン")
-    st.text(f"データ　{paths.data_dir}\nレポート　{paths.output_dir / 'reports'}\nバージョン　{__version__}")
+    version = __version__
+    if revision := os.getenv("PHA_REVISION"):
+        built = os.getenv("PHA_BUILT", "")
+        version += f"（{revision[:7]}{'、' + built.replace('T', ' ').rstrip('Z') + ' UTC' if built else ''} 作成）"
+    st.text(f"データ　{paths.data_dir}\nレポート　{paths.output_dir / 'reports'}\nバージョン　{version}")

@@ -4,12 +4,10 @@ x-environment: &environment
   PHA_WEEKLY: auto
 
 x-common: &common
-  image: personal-health-analytics:local  # 2つのサービスで同じイメージを使う
-  pull_policy: build  # 構築のたびにイメージを作り直す（ないと古いイメージのまま起動する）
-  build:
-    context: .
-    args:
-      PHA_UID: "10001"  # data と output の所有者のユーザー番号に合わせる
+  # main に取り込まれるたびに GitHub で作られる公開イメージ（64 ビット ARM と x86_64）
+  image: ghcr.io/sochigusa/personal-health-analytics:latest
+  pull_policy: always  # 構築・起動のたびに最新のイメージを取得する
+  user: "1026:100"  # data と output の持ち主の番号（UID）に合わせる。100 は users グループ
   restart: unless-stopped
   volumes:
     - ./data:/data

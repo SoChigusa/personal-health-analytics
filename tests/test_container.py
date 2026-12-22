@@ -120,3 +120,9 @@ def test_deployment_files():
         assert {v["target"] for v in service["volumes"]} == {"/data", "/output"}
         assert "TZ" in service["environment"]
     assert services["scheduler"]["healthcheck"]["disable"]
+    for service in services.values():
+        assert service["image"] == "ghcr.io/sochigusa/personal-health-analytics:latest"
+        assert service["pull_policy"] == "always" and service["user"] == "1026:100"
+        assert "build" not in service
+    workflow = (root / ".github/workflows/image.yml").read_text()
+    assert "linux/arm64" in workflow and "PHA_REVISION" in workflow

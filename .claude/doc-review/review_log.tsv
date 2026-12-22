@@ -38,3 +38,4 @@ date	document	sha256	scan_candidates	summary
 2026-12-21	docs/nas.md	c3bc6672c945c928fd183d87126861499bfff4ed374d9bad6d7563430743e9fa	43	データのコピー先の注意を書き直し: NAS自体は問題ないこと、避けるのは他社クラウド経由とクラウドバックアップであることを明確化
 2026-12-22	docs/nas.md	da7f49c83b88907c66b293d5e2bd556f7201e8a6e850f928f448c53980ecbc7f	48	更新手順を書き直し: DSMの表記(構築)に統一、File Stationでの更新、compose.yamlの退避、pull_policy追加の案内、操作を続けて押したときの対処、実機確認状況を更新
 2026-12-22	docs/nas.md	0b6c908187656c2e071a4077afcd2bc1b88a28953029aaead88625286491835d	45	手順5を実機で確かめた方法に書き直し: タスクスケジューラで持ち主の番号確認と書き込み許可(chmod)、書き込めない表示が出たときの対処。SSH手順は削除
+2026-12-22	docs/nas.md	7fa3d92b8d4b2652aa867b0a135bb6931dcabb909e516820e7850c9eb2dd1ca5	41	公開イメージを使う流れに書き直し: compose.yamlだけを置く手順、user行での番号指定、毎朝の自動更新タスク、以前の版からの切り替え手順、版の確かめ方を追加。末尾の確認状況を更新
