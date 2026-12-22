@@ -31,7 +31,8 @@ jobs:
           python-version: "3.12"
       - name: Test
         run: |
-          python -m pip install --quiet '.[dashboard]' pytest
+          # Install from the checkout (editable), as on a development machine; the tests expect it.
+          python -m pip install --quiet -e '.[dashboard]' pytest
           python -m pytest -q
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
