@@ -41,6 +41,25 @@ def in_container() -> bool:
     return os.getenv("PHA_CONTAINER") == "1"
 
 
+READONLY = ("データの保存先に書き込めません。フォルダの権限と、コンテナでは compose.yaml の "
+            "PHA_UID を確かめてください")
+
+
+def storage_writable(paths: Paths) -> bool:
+    """True when the database folder and the database file accept writes."""
+    import os
+    from tempfile import NamedTemporaryFile
+
+    db = paths.db_dir / "health.sqlite3"
+    try:
+        paths.db_dir.mkdir(parents=True, exist_ok=True)
+        with NamedTemporaryFile(dir=paths.db_dir, prefix=".write-test-"):
+            pass
+    except OSError:
+        return False
+    return not db.exists() or os.access(db, os.W_OK)
+
+
 def get_paths() -> Paths:
     editable = (ROOT / "pyproject.toml").is_file()
     data = Path(os.getenv("PHA_DATA_DIR") or (ROOT / "data" if editable else _user_data_dir()))

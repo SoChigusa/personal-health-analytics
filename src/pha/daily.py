@@ -6,14 +6,14 @@ import json
 import os
 
 from . import anomaly, auth, fetch, ingest, mail, notify, report, resources, suggest, sync
-from .config import get_paths, in_container
+from .config import READONLY, get_paths, in_container, storage_writable
 
 LOGIN = "再ログインが必要です：ダッシュボードの「設定」でサインインしてください（端末では pha auth login）"
 LABELS = dict(sync="差分同期", daily="日次レポート", weekly="週次レポート",
               suggest="提案の更新", notify="通知", mail="メール")
 STATUS = dict(success="成功", failed="失敗", skipped="省略", auth_error=LOGIN,
               sent="成功", unavailable="利用不可（通知の手段が見つかりません）",
-              disabled="無効")
+              disabled="無効", readonly="失敗：" + READONLY)
 
 
 def _sync(paths, zone, progress=None):
@@ -26,6 +26,8 @@ def _sync(paths, zone, progress=None):
                       isinstance(exc, auth.AuthError) and
                       any(s in str(exc) for s in ("再ログイン", "認可が無効", "invalid_grant")))
 
+    if not storage_writable(paths):
+        return "readonly"
     try:
         code = sync.run_sync(args, paths, zone, lambda p: lambda: auth.get_access_token(p),
                              emit=lambda *args: None, on_error=record, progress=progress)
@@ -194,7 +196,8 @@ def _execute(args, paths):
     except OSError:
         results["state"] = "failed"
         lines.append("状態保存 失敗")
-    return (2 if results["sync"] == "auth_error" else int("failed" in results.values())), lines
+    failed = any(v in ("failed", "readonly") for v in results.values())
+    return (2 if results["sync"] == "auth_error" else int(failed)), lines
 
 
 def register(subparsers):

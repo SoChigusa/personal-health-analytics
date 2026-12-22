@@ -11,7 +11,7 @@ import sys
 import streamlit as st
 
 from pha import __version__, auth, events, fmt, ingest, mail, schedule
-from pha.config import in_container
+from pha.config import READONLY, in_container, storage_writable
 from pha.dashboard.access import access_key, local_url
 from pha.labels import NAMES
 from pha.schema import DB_FILENAME
@@ -30,6 +30,8 @@ def sidebar(paths):
     from pha import daily
 
     with st.sidebar:
+        if not storage_writable(paths):
+            st.error(READONLY + "。同期と記録の保存ができません。")
         if st.button("今すぐ同期", key="sync_now"):
             messages = []
             with st.status("同期中…") as status:
@@ -54,6 +56,8 @@ def sidebar(paths):
                     st.warning(LOGIN)
                 elif result == "failed":
                     st.error("同期に失敗した項目があります。")
+                elif result == "readonly":
+                    st.error(READONLY + "。")
 
 
 def account(paths):
