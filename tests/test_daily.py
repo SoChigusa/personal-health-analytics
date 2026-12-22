@@ -136,3 +136,22 @@ def test_mail_once(setup, monkeypatch):
     assert send.call_count == 2
     notify.assert_called_once()
     assert json.loads((paths.data_dir / "state/daily.json").read_text())["stages"]["mail"] == "skipped"
+
+
+def test_sync_reports_unwritable_storage(tmp_path, monkeypatch):
+    import os
+    from pha import daily
+    from pha.config import Paths, storage_writable
+
+    paths = Paths(tmp_path / "data", tmp_path / "output")
+    paths.ensure_dirs()
+    assert storage_writable(paths)
+    if os.name == "posix" and os.geteuid() != 0:
+        paths.db_dir.chmod(0o500)
+        try:
+            assert not storage_writable(paths)
+        finally:
+            paths.db_dir.chmod(0o700)
+    monkeypatch.setattr(daily, "storage_writable", lambda p: False)
+    assert daily._sync(paths, None) == "readonly"
+    assert "PHA_UID" in daily.STATUS["readonly"]

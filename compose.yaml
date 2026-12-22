@@ -5,6 +5,7 @@ x-environment: &environment
 
 x-common: &common
   image: personal-health-analytics:local  # 2つのサービスで同じイメージを使う
+  pull_policy: build  # 構築のたびにイメージを作り直す（ないと古いイメージのまま起動する）
   build:
     context: .
     args:
