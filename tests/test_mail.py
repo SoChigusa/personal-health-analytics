@@ -1,3 +1,4 @@
+from datetime import date
 import base64
 from email import policy
 from email.parser import BytesParser
@@ -30,7 +31,7 @@ def test_delivery(monkeypatch):
     monkeypatch.setattr(mail.report, "render_markdown",
                         lambda s: "# 日次\n\n## 要約\n- 一\n- 二\n- 三\n\n本文")
     sample = dict(date="2026-12-20", sleep=dict(score=86), recovery=dict(score=62))
-    parts = mail.content(sample, None, mail.DEFAULT, "")
+    parts = mail.content(sample, None, mail.DEFAULT, "", today=date(2026, 12, 20))
     mail.send(None, parts)
     assert post.call_args.args == (mail.ENDPOINT,)
     raw = base64.urlsafe_b64decode(post.call_args.kwargs["json"]["raw"])
@@ -64,7 +65,35 @@ def test_mobile_content(monkeypatch):
     monkeypatch.setattr(mail.report, "render_markdown", lambda s:
         "# 日次\n\n## 要約\n- 一\n\n| 指標 | 値 | 基準 | 差 | 基準の日数 | z |\n|---|---|---|---|---|---|\n| a | 29.8ms | b | c | d | e |")
     sample = dict(date="2026-12-20", sleep=dict(score=86), recovery=dict(score=62))
-    _, plain, html = mail.content(sample, None, dict(mail.DEFAULT, mobile=True), "")
+    _, plain, html = mail.content(sample, None, dict(mail.DEFAULT, mobile=True), "",
+                                  today=date(2026, 12, 20))
     assert html.count("test.local:8501?view=record&amp;date=2026-12-19&amp;key=example") == 2
     assert html.count("<th ") == 4 and "基準の日数" not in plain
     assert "white-space:nowrap" in html
+
+
+def test_summary_on_top_and_stale_notice(monkeypatch):
+    monkeypatch.setattr(mail.report, "render_markdown",
+                        lambda s, kind="daily": "# 日次\n\n## 要約\n- 要約の行\n\n## 詳細\n本文の表")
+    metric = lambda v, b: dict(value=v, baseline=b, delta=None if b is None else v - b, z=None, n=14)
+    sample = dict(
+        date="2026-12-20",
+        sleep=dict(score=86, metrics={"tst_min": metric(422, 371), "sleep_score": metric(86, 79),
+                                      "efficiency_pct": metric(98, 94)}),
+        recovery=dict(score=45, status="ok", days_needed=0),
+        highlights=[dict(metric="hrv", value=17.6, baseline=42.0, z=-1.7)],
+        activity=dict(metrics={"exercise_min": metric(123, 38)},
+                      exercises=[dict(name="ハイキング")]),
+        events=[dict(kind="alcohol", date="2026-12-19", time=None, amount=1, unit="杯")],
+        anomalies=[], data_quality=dict(last_sync_utc=None),
+    )
+    subject, plain, html = mail.content(sample, None, mail.DEFAULT, "", today=date(2026, 12, 22))
+    assert subject.endswith("［データ未更新］")
+    first = plain.split("――― 詳しいデータ ―――")[0]
+    assert "12/20 の朝のまとめ" in first and "睡眠スコア 86点（普段 79点）" in first
+    assert "普段より51分長め" in first and "回復スコアは45点で低め" in first
+    assert "心拍変動で、かなり低め" in first and "ハイキング" in first and "飲酒" in first
+    assert "時期が重なっています" in first and "まだ" not in first
+    assert "データが届いていません" in first
+    assert "要約の行" not in plain and "本文の表" in plain.split("――― 詳しいデータ ―――")[1]
+    assert html.index("朝のまとめ") < html.index("詳しいデータ") < html.index("本文の表")

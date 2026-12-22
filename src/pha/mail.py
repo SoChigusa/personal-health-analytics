@@ -90,17 +90,76 @@ def compact(md):
     return "\n".join(lines)
 
 
-def content(summary, weekly, cfg, warning, paths=None):
+STYLE = {
+    "table": "width:100%;border-collapse:collapse;font-size:13px;word-break:normal",
+    "th": "background:#e5f4ef;padding:3px",
+    "td": "white-space:nowrap;border:1px solid #bbc;padding:3px",
+    "h1": "font-size:19px", "h2": "font-size:17px;color:#17665d", "h3": "font-size:15px",
+}
+
+
+def _drop_lead(md):
+    """Remove the report's own three-line summary; the email has its own at the top."""
+    head, marker, rest = md.partition("## 要約\n")
+    if not marker:
+        return md
+    return head + rest.partition("\n\n")[2]
+
+
+def _top_html(head, link, label):
+    parts = [f'<h1 style="font-size:22px;margin:0 0 8px">{escape(head["title"])}</h1>']
+    if head["stale"]:
+        parts.append('<p style="background:#fff4d6;border-left:4px solid #e0a800;padding:8px;'
+                     f'margin:8px 0">{escape(head["stale"])}</p>')
+    if head["tiles"]:
+        cells = "".join(
+            '<td style="width:33%;text-align:center;padding:8px 4px;background:#eef7f4;'
+            'border:3px solid white">'
+            f'<div style="font-size:12px;color:#456">{escape(t["label"])}</div>'
+            f'<div style="font-size:24px;font-weight:bold;color:#17665d;white-space:nowrap">'
+            f'{escape(t["value"])}</div>'
+            f'<div style="font-size:12px;color:#678;white-space:nowrap">{escape(t["note"])}</div></td>'
+            for t in head["tiles"])
+        parts.append(f'<table style="width:100%;border-collapse:collapse"><tr>{cells}</tr></table>')
+    parts.extend(f'<p style="margin:10px 0">{escape(x)}</p>' for x in head["sentences"])
+    if link:
+        parts.append(f'<p><a href="{escape(link)}" style="display:inline-block;padding:12px 16px;'
+                     f'background:#17665d;color:white;text-decoration:none;border-radius:6px">'
+                     f'{label}</a></p>')
+    return "".join(parts)
+
+
+def _top_plain(head, link, label):
+    lines = [head["title"]]
+    if head["stale"]:
+        lines += ["", "※ " + head["stale"]]
+    if head["tiles"]:
+        lines.append("")
+        lines += [f"{t['label']} {t['value']}" + (f"（{t['note']}）" if t["note"] else "")
+                  for t in head["tiles"]]
+    lines += [""] + head["sentences"]
+    if link:
+        lines += ["", label, link]
+    return "\n".join(lines)
+
+
+def content(summary, weekly, cfg, warning, paths=None, today=None):
     day = date.fromisoformat(summary["date"])
+    if today is None:
+        from .resources import local_zone
+        today = datetime.now(local_zone()).date()
     subject = f"健康レポート {day.month}/{day.day}"
-    sections = []
+    sections, head = [], None
     if cfg["daily"]:
+        head = report.headline(summary, today)
         scores = [f"{label} {summary[key]['score']:.0f}点"
                   for key, label in (("sleep", "睡眠"), ("recovery", "回復"))
-                  if summary[key]["score"] is not None]
+                  if summary.get(key, {}).get("score") is not None]
         if scores:
             subject += "（" + "・".join(scores) + "）"
-        sections.append(report.render_markdown(summary))
+        if head["stale"]:
+            subject += "［データ未更新］"
+        sections.append(_drop_lead(report.render_markdown(summary)))
     if weekly and cfg["weekly"]:
         sections.append(report.render_markdown(weekly, "weekly"))
     if not sections and not warning:
@@ -108,36 +167,30 @@ def content(summary, weekly, cfg, warning, paths=None):
     if not sections:
         subject = "Google の再サインイン期限のお知らせ"
         sections.append(report.NOTICE)
-    # Move the report's three summary bullets ahead of its title.
-    title, marker, rest = sections[0].partition("## 要約\n")
-    if marker:
-        lead, _, body = rest.partition("\n\n")
-        sections[0] = lead + "\n\n" + title + body
     if warning:
-        sections.append(warning)
+        sections.insert(0, warning)
     link = record_link(paths, cfg, day)
     label = "前日の記録を入力する"
     md = compact("\n\n".join(sections))
     html = report.render_html(md).split("<body>", 1)[1].split("</body>", 1)[0]
-    for tag, style in {
-        "table": "width:100%;border-collapse:collapse;font-size:13px;word-break:normal",
-        "th": "background:#e5f4ef;padding:3px",
-        "td": "white-space:nowrap;border:1px solid #bbc;padding:3px",
-        "h1": "font-size:21px", "h2": "font-size:18px;color:#17665d",
-    }.items():
+    for tag, style in STYLE.items():
         html = html.replace(f"<{tag}>", f'<{tag} style="{style}">')
-    button = ""
-    if link:
-        button = (f'<p><a href="{escape(link)}" style="display:inline-block;padding:12px;'
-                  f'background:#17665d;color:white;text-decoration:none">{label}</a></p>')
-        action = f"{label}\n{link}"
-        if marker:
-            html = html.replace("</ul>", "</ul>" + button, 1)
-            md = md.replace("\n\n", "\n\n" + action + "\n\n", 1)
-        md += "\n\n" + action
+    divider = ('<h2 style="font-size:15px;color:#456;border-top:1px solid #ccd;'
+               'padding-top:12px;margin-top:20px">詳しいデータ</h2>')
+    if head:
+        top_html, top_plain = _top_html(head, link, label), _top_plain(head, link, label)
+        html = top_html + divider + html
+        plain = top_plain + "\n\n――― 詳しいデータ ―――\n\n" + md
+    else:
+        plain = md
+    if link:  # Also at the end, for readers who scrolled through the details.
+        html += (f'<p><a href="{escape(link)}" style="display:inline-block;padding:12px 16px;'
+                 f'background:#17665d;color:white;text-decoration:none;border-radius:6px">'
+                 f'{label}</a></p>')
+        plain += f"\n\n{label}\n{link}"
     html = ('<div style="max-width:600px;margin:auto;color:#193743;font:16px/1.6 sans-serif">'
-            + html + button + "</div>")
-    return subject, md, html
+            + html + "</div>")
+    return subject, plain, html
 
 
 def message(address, subject, plain, html):
