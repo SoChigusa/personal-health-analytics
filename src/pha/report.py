@@ -630,3 +630,133 @@ def register(subparsers):
         parser.add_argument("--llm", action="store_true", help="LLM による説明を付ける")
         parser.add_argument("--show-payload", action="store_true", help="送信せずに内容を表示")
         parser.set_defaults(handler=_run)
+
+
+# --- Short summary at the top of the morning email -----------------------------------
+
+GOOD_HIGH = {"hrv": True, "rhr": False, "rr": False}  # temp: either direction matters
+
+
+def _md(day):
+    d = pd.Timestamp(day)
+    return f"{d.month}/{d.day}"
+
+
+def headline(s, today=None) -> dict:
+    """Plain-language summary of a daily report: a few numbers and a few sentences.
+
+    Rule based (no LLM). Describes what was measured and what coincided with it,
+    never causes or diagnoses.
+    """
+    out = dict(title=f"{_md(s['date'])} の朝のまとめ" if s.get("date") else "朝のまとめ",
+               tiles=[], sentences=[], stale=None)
+    if today is not None and s.get("date") and pd.Timestamp(s["date"]).date() < today:
+        sync = pd.to_datetime(s.get("data_quality", {}).get("last_sync_utc"), utc=True,
+                              errors="coerce")
+        when = ("最終同期 " + sync.tz_convert(resources.local_zone()).strftime("%m/%d %H:%M")
+                if pd.notna(sync) else "同期に成功した記録がありません")
+        out["stale"] = (f"このレポートは {_md(s['date'])} の朝までのデータです。"
+                        f"それ以降のデータが届いていません（{when}）。")
+    if "error" in s:
+        out["sentences"].append(s["error"])
+        return out
+    empty = dict(value=None, baseline=None, delta=None, z=None)
+
+    def metrics(section):
+        found = (s.get(section) or {}).get("metrics") or {}
+        return lambda k: found.get(k) or empty
+
+    sm, am = metrics("sleep"), metrics("activity")
+    r = s.get("recovery") or {}
+    r = dict(dict(score=None, status=None, days_needed=None), **r)
+
+    def tile(label, k, m, value=None):
+        v = m["value"] if value is None else value
+        if v is None:
+            return
+        note = "" if m.get("baseline") is None else "普段 " + _fmt(k, m["baseline"])
+        out["tiles"].append(dict(label=label, value=_fmt(k, v), note=note))
+
+    tile("睡眠スコア", "sleep_score", sm("sleep_score"))
+    if r["score"] is not None:
+        out["tiles"].append(dict(label="回復スコア", value=_fmt("recovery_score", r["score"]),
+                                 note=""))
+    tile("睡眠時間", "tst_min", sm("tst_min"))
+
+    say = out["sentences"]
+    tst = sm("tst_min")
+    if tst["value"] is not None:
+        text = f"睡眠時間は{_fmt('tst_min', tst['value'])}"
+        if tst["delta"] is None:
+            text += "でした。"
+        elif abs(tst["delta"]) < 20:
+            text += "で、ほぼ普段どおりでした。"
+        else:
+            longer = "長め" if tst["delta"] > 0 else "短め"
+            text += f"で、普段より{fmt.duration(abs(tst['delta']))}{longer}でした。"
+        bed = sm(BED)
+        if bed["value"] is not None and bed["delta"] is not None and abs(bed["delta"]) >= 60:
+            later = "遅く" if bed["delta"] > 0 else "早く"
+            text += (f"就寝は{_clock(BED, bed['value'])}で、"
+                     f"普段より{fmt.duration(abs(bed['delta']))}{later}なりました。")
+        eff = sm("efficiency_pct")
+        if eff["delta"] is not None and eff["delta"] <= -5:
+            text += f"途中で目が覚めていた時間が普段より長めでした（入眠後の覚醒 {_fmt('waso_min', sm('waso_min')['value'])}）。"
+        say.append(text)
+
+    low_recovery = False
+    if r["status"] == "learning":
+        say.append(f"回復スコアは、基準を作るための記録があと{int(r['days_needed'])}日分必要です。")
+    elif r["score"] is not None:
+        level = "良好" if r["score"] >= 70 else "やや低め" if r["score"] >= 50 else "低め"
+        low_recovery = r["score"] < 50
+        text = f"回復スコアは{_fmt('recovery_score', r['score'])}で{level}です。"
+        notable = [m for m in s.get("highlights", []) if abs(m["z"]) >= 1]
+        if notable:
+            m = notable[0]
+            k = m["metric"]
+            strong = "かなり" if abs(m["z"]) >= 1.5 else ""
+            word = "高め" if m["z"] > 0 else "低め"
+            text += (f"普段との違いが目立ったのは{LABEL[k]}で、{strong}{word}でした"
+                     f"（{_fmt(k, m['value'])}、普段 {_fmt(k, m['baseline'])}）。")
+            if k == "hrv" and m["z"] <= -1.5:
+                low_recovery = True
+        say.append(text)
+
+    context, notable_context = [], False
+    ex = am("exercise_min")
+    names = []
+    for item in (s.get("activity") or {}).get("exercises") or []:
+        if item.get("name") and item["name"] not in names:
+            names.append(item["name"])
+    if ex["value"] and ex["delta"] is not None and ex["delta"] >= 30:
+        what = "・".join(names[:2]) + "など" if names else ""
+        context.append(f"前日は{what}で運動時間が{_fmt('exercise_min', ex['value'])}と、普段より多めでした。")
+        notable_context = True
+    elif names:
+        context.append(f"前日の運動は{'・'.join(names[:3])}でした。")
+    kinds = []
+    for e in s.get("events") or []:
+        name = events.KINDS[e["kind"]].name
+        if name not in kinds:
+            kinds.append(name)
+    if kinds:
+        context.append(f"生活習慣の記録には{'、'.join(kinds)}があります。")
+        notable_context = True
+    if notable_context and low_recovery:
+        context.append("回復の指標が低めなのと、時期が重なっています。")
+    say.extend(context)
+
+    changes = {}
+    for a in s.get("anomalies") or []:
+        for k in a.get("metrics") or []:
+            direction = ((a.get("values") or {}).get(k) or {}).get("direction")
+            if direction or k not in changes:
+                changes[k] = f"{LABEL.get(k, k)}の{direction or '変化'}"
+    if changes:
+        items = list(changes.values())[:3]
+        listed = "、".join(items[:-1]) + "と" + items[-1] if len(items) > 1 else items[0]
+        say.append(f"ここ数日、{listed}が続いています（下の「逸脱と注意」を参照）。")
+    if low_recovery:
+        say.append("今日は強い運動を控えめにして、早めに休むとよさそうです。")
+    return out
