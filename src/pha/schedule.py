@@ -237,7 +237,8 @@ STAGES = {"sync": "差分同期", "daily": "日次レポート", "weekly": "週�
           "suggest": "提案の更新", "notify": "通知", "mail": "メール"}
 RESULTS = {"success": "成功", "skipped": "省略", "failed": "失敗", "auth_error": "再ログインが必要",
            "sent": "送信", "unavailable": "利用不可", "disabled": "無効",
-           "readonly": "保存先に書き込めない"}
+           "readonly": "保存先に書き込めない",
+           "waiting": "今朝の睡眠データ待ち"}
 
 
 def _local_time(value):
@@ -322,6 +323,22 @@ def loop_settings():
     return time.fromisoformat(clock), weekly
 
 
+def retry_interval():
+    value = os.getenv("PHA_RETRY_MINUTES", "30")
+    if not value.isdigit() or not 5 <= int(value) <= 180:
+        raise ValueError("PHA_RETRY_MINUTES は 5〜180 の整数で指定してください")
+    return timedelta(minutes=int(value))
+
+
+def waiting(data, day):
+    """Whether today's run is still waiting for last night's sleep to arrive."""
+    try:
+        state = json.loads((data / "state/daily.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(state, dict) and state.get("waiting_date") == day.isoformat()
+
+
 def last_date(data, zone):
     try:
         state = json.loads((data / "state/daily.json").read_text(encoding="utf-8"))
@@ -353,13 +370,20 @@ def _loop(args):
     try:
         zone = resources.local_zone()
         clock, weekly = loop_settings()
+        interval = retry_interval()
         data = config.get_paths().data_dir
-        job = argparse.Namespace(no_sync=False, no_notify=False, dry_run=False, weekly=weekly)
-        attempted = None
+        job = argparse.Namespace(no_sync=False, no_notify=False, dry_run=False, weekly=weekly,
+                                 wait_for_today=True)
+        attempted = retry = None
         while True:
             now = datetime.now(zone)
             last = last_date(data, zone)
             target = next_run(now, clock, attempted if attempted == now.date() else last)
+            if retry and retry.date() == now.date() and waiting(data, now.date()):
+                # Retry until last night's sleep arrives, but never before PHA_DAILY_TIME.
+                target = min(target, retry)
+            if target.timestamp() <= now.timestamp():
+                target = now
             delay = target.timestamp() - now.timestamp()
             if delay > 0:
                 print(f"次回の実行予定 {target:%Y-%m-%d %H:%M %Z}", flush=True)
@@ -369,6 +393,7 @@ def _loop(args):
             attempted = now.date()  # Avoid a tight loop if saving the state fails.
             code, lines = daily.execute(job)
             print(*lines, f"終了コード {code}", sep="\n", flush=True)
+            retry = datetime.now(zone) + interval
     except (OSError, ValueError, LookupError) as exc:
         print(f"定期実行を開始・継続できません。時刻・地域・実行記録を確認してください（{type(exc).__name__}）")
         return 1

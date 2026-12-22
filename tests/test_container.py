@@ -1,5 +1,6 @@
 from argparse import Namespace
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
+from unittest.mock import Mock
 import json
 from pathlib import Path
 import shutil
@@ -126,3 +127,38 @@ def test_deployment_files():
         assert "build" not in service
     workflow = (root / ".github/workflows/image.yml").read_text()
     assert "linux/arm64" in workflow and "PHA_REVISION" in workflow
+
+
+def test_loop_retries_until_sleep_arrives(paths, monkeypatch):
+    zone = ZoneInfo("America/Los_Angeles")
+    clock = [datetime(2026, 12, 22, 7, 30, tzinfo=zone)]
+    monkeypatch.setattr(schedule, "datetime", Mock(now=lambda z: clock[0], combine=datetime.combine,
+                                                   fromisoformat=datetime.fromisoformat))
+    monkeypatch.setenv("PHA_RETRY_MINUTES", "30")
+    runs, waits = [], []
+    state = paths.data_dir / "state/daily.json"
+    state.parent.mkdir(parents=True)
+
+    def execute(job):
+        assert job.wait_for_today
+        runs.append(clock[0])
+        arrived = len(runs) >= 3
+        state.write_text(json.dumps(dict(last_run_utc=clock[0].isoformat(),
+                                         waiting_date=None if arrived else "2026-12-22")))
+        return 0, []
+
+    def sleep(seconds):
+        waits.append(seconds)
+        if len(runs) >= 3:
+            raise SystemExit(0)
+        clock[0] += timedelta(seconds=seconds)
+
+    monkeypatch.setattr(daily, "execute", execute)
+    monkeypatch.setattr(schedule, "sleep", sleep)
+    with pytest.raises(SystemExit):
+        cli.main(["schedule", "run"])
+    assert [t.strftime("%H:%M") for t in runs] == ["07:30", "08:00", "08:30"]
+    assert waits[-1] > 20 * 3600  # Once mailed, the next run is tomorrow at PHA_DAILY_TIME.
+    monkeypatch.setenv("PHA_RETRY_MINUTES", "1")
+    with pytest.raises(ValueError):
+        schedule.retry_interval()

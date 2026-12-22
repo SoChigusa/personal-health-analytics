@@ -155,3 +155,22 @@ def test_sync_reports_unwritable_storage(tmp_path, monkeypatch):
     monkeypatch.setattr(daily, "storage_writable", lambda p: False)
     assert daily._sync(paths, None) == "readonly"
     assert "compose.yaml" in daily.STATUS["readonly"]
+
+
+def test_wait_for_today(setup, monkeypatch):
+    paths, _, _ = setup
+    demo.make_demo_db(paths.db_dir / DB_FILENAME, days=15)
+    send = Mock()
+    monkeypatch.setattr(daily.mail, "send", send)
+    monkeypatch.setattr(daily.mail, "settings", lambda p: dict(daily.mail.DEFAULT, enabled=True))
+    with daily.closing(daily.ingest.connect(paths)) as conn:
+        latest = daily.report.daily_summary(conn)["date"]
+    later = datetime.fromisoformat(latest).replace(tzinfo=UTC) + daily.timedelta(days=1)
+    monkeypatch.setattr(daily, "datetime", Mock(now=lambda zone: later))
+    assert run("--wait-for-today", "--no-notify") == 0
+    send.assert_not_called()
+    state = json.loads((paths.data_dir / "state/daily.json").read_text())
+    assert state["stages"]["mail"] == "waiting" and state["waiting_date"] == later.date().isoformat()
+    assert run("--no-notify") == 0  # A manual run sends the latest report anyway.
+    send.assert_called_once()
+    assert json.loads((paths.data_dir / "state/daily.json").read_text())["waiting_date"] is None
