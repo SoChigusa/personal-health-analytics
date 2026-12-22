@@ -1,11 +1,11 @@
 """Run the morning routine without sending data to an LLM."""
 import argparse
 from contextlib import closing
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 import json
 import os
 
-from . import anomaly, auth, fetch, ingest, mail, notify, report, resources, suggest, sync
+from . import anomaly, auth, fetch, ingest, mail, notify, record_page, report, resources, suggest, sync
 from .config import READONLY, get_paths, in_container, storage_writable
 
 LOGIN = "再ログインが必要です：ダッシュボードの「設定」でサインインしてください（端末では pha auth login）"
@@ -13,7 +13,8 @@ LABELS = dict(sync="差分同期", daily="日次レポート", weekly="週次レ
               suggest="提案の更新", notify="通知", mail="メール")
 STATUS = dict(success="成功", failed="失敗", skipped="省略", auth_error=LOGIN,
               sent="成功", unavailable="利用不可（通知の手段が見つかりません）",
-              disabled="無効", readonly="失敗：" + READONLY)
+              disabled="無効", readonly="失敗：" + READONLY,
+              waiting="待機（今朝の睡眠データがまだ届いていません。届きしだい送ります）")
 
 
 def _sync(paths, zone, progress=None):
@@ -108,7 +109,9 @@ def _execute(args, paths):
     state_path = paths.data_dir / "state" / "daily.json"
     log = paths.data_dir / "logs" / f"daily-{today:%Y%m%d}.log"
     results = {}
-    state = dict(last_run_utc=now.isoformat(), stages=results, last_notified_date=None, last_mailed_date=None)
+    state = dict(last_run_utc=now.isoformat(), stages=results, last_notified_date=None,
+                 last_mailed_date=None, waiting_date=None)
+    wait = getattr(args, "wait_for_today", False)
     lines = []
     try:
         previous = json.loads(state_path.read_text(encoding="utf-8"))
@@ -138,6 +141,10 @@ def _execute(args, paths):
                     detail = str(path)
                     if key == "daily":
                         summary, target = data, path
+                        try:  # Let the record page open without computing anything.
+                            record_page.prepare(paths, date.fromisoformat(data["date"]) - timedelta(days=1))
+                        except Exception:
+                            pass
                     else:
                         week = data
                 elif key == "mail":
@@ -146,6 +153,10 @@ def _execute(args, paths):
                     elif (not summary or results["sync"] == "auth_error" or
                           summary["date"] <= (state["last_mailed_date"] or "")):
                         status = "skipped"
+                    elif wait and summary["date"] < today.isoformat():
+                        # The device uploads last night's sleep only after the phone syncs.
+                        status = "waiting"
+                        state["waiting_date"] = today.isoformat()
                     else:
                         status = mail.deliver(paths, summary, week, cfg)
                         if status == "success":
@@ -210,4 +221,6 @@ def register(subparsers):
                         help="週次レポートを作る日（auto は現地の月曜日のみ、always は毎回、never は作成なし。既定は auto）")
     parser.add_argument("--dry-run", action="store_true",
                         help="各段階の予定だけを表示します")
+    parser.add_argument("--wait-for-today", action="store_true",
+                        help="今朝の睡眠データが届いていなければ、メールを送らずに待ちます")
     parser.set_defaults(handler=_run)
