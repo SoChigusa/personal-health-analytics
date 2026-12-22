@@ -1,11 +1,11 @@
 """Run the morning routine without sending data to an LLM."""
 import argparse
 from contextlib import closing
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 import json
 import os
 
-from . import anomaly, auth, fetch, ingest, mail, notify, report, resources, suggest, sync
+from . import anomaly, auth, fetch, ingest, mail, notify, record_page, report, resources, suggest, sync
 from .config import READONLY, get_paths, in_container, storage_writable
 
 LOGIN = "再ログインが必要です：ダッシュボードの「設定」でサインインしてください（端末では pha auth login）"
@@ -141,6 +141,10 @@ def _execute(args, paths):
                     detail = str(path)
                     if key == "daily":
                         summary, target = data, path
+                        try:  # Let the record page open without computing anything.
+                            record_page.prepare(paths, date.fromisoformat(data["date"]) - timedelta(days=1))
+                        except Exception:
+                            pass
                     else:
                         week = data
                 elif key == "mail":

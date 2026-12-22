@@ -372,6 +372,13 @@ def _loop(args):
         clock, weekly = loop_settings()
         interval = retry_interval()
         data = config.get_paths().data_dir
+        from . import record_page
+        if record_port := record_page.port():
+            try:
+                record_page.serve(record_port)
+                print(f"記録の入力ページを開始 ポート {record_port}", flush=True)
+            except OSError:
+                print(f"記録の入力ページを開始できません（ポート {record_port}）", flush=True)
         job = argparse.Namespace(no_sync=False, no_notify=False, dry_run=False, weekly=weekly,
                                  wait_for_today=True)
         attempted = retry = None

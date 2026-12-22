@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 
 import requests
 
-from . import auth, report
+from . import auth, record_page, report
 from .config import get_paths, in_container
 from .dashboard.access import access_key, local_url
 
@@ -69,6 +69,8 @@ def record_link(paths, cfg, day):
     if cfg.get("mobile"):
         base = cfg.get("mobile_url") or local_url()
     validate_url(base)
+    if cfg.get("mobile") and cfg.get("mobile_url") and record_page.port():
+        return record_page.link(base, day - timedelta(days=1), access_key(paths or get_paths()))
     link = f"{base}?view=record&date={day - timedelta(days=1)}"
     if cfg.get("mobile"):
         link += "&key=" + access_key(paths or get_paths())

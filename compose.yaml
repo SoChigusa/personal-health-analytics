@@ -2,6 +2,7 @@ x-environment: &environment
   TZ: America/Los_Angeles  # お住まいの地域に変更（例 Asia/Tokyo）
   PHA_DAILY_TIME: "07:30"
   PHA_WEEKLY: auto
+  PHA_RECORD_PORT: "8502"  # メールの記録ボタンで開く、軽い入力ページのポート
 
 x-common: &common
   # main に取り込まれるたびに GitHub で作られる公開イメージ（64 ビット ARM と x86_64）
@@ -29,6 +30,8 @@ services:
     <<: *common
     environment: *environment
     command: ["pha", "schedule", "run"]
+    ports:
+      - "8502:8502"  # 記録の入力ページ
     healthcheck:
       disable: true
     mem_limit: 300m
