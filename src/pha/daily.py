@@ -42,6 +42,16 @@ def _sync(paths, zone, progress=None):
     return "failed" if code or errors else "success"
 
 
+def _prepare_quality(paths):
+    """Update the saved data-quality tables so the dashboard opens quickly."""
+    try:
+        from . import quality
+        with closing(ingest.connect(paths)) as conn:
+            quality.cached_tables(conn, paths)
+    except Exception:
+        pass
+
+
 def _report(paths, kind):
     summarize = report.daily_summary if kind == "daily" else report.weekly_summary
     with closing(ingest.connect(paths)) as conn:
@@ -135,6 +145,8 @@ def _execute(args, paths):
                 status = "success"
                 if key == "sync":
                     status = _sync(paths, zone)
+                    if status == "success":
+                        _prepare_quality(paths)
                 elif key in ("daily", "weekly"):
                     data, path = _report(paths, key)
                     state[key + "_html"] = str(path)

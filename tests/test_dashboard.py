@@ -12,6 +12,7 @@ from pha.schema import DB_FILENAME
 def app(tmp_path, monkeypatch):
     testing = pytest.importorskip("streamlit.testing.v1")
     monkeypatch.setenv("PHA_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("PHA_DASHBOARD_ALL_TABS", "1")
     path = demo.make_demo_db(tmp_path / "db" / DB_FILENAME)
     return testing.AppTest.from_file(str(dashboard.APP), default_timeout=15), path
 
@@ -57,16 +58,16 @@ def test_quality(app, monkeypatch):
     day = "2026-01-05"
     quality = SimpleNamespace(
         summary=lambda db, tables: {"日数": 7},
-        wear_by_day=lambda db: pd.DataFrame({"date": [day], "wear_hours": [23]}),
-        presence_by_day=lambda db: pd.DataFrame({"steps": [1]}, index=[day]),
+        cached_tables=lambda db: (
+            pd.DataFrame({"steps": [1]}, index=[day]),
+            pd.DataFrame({"date": [day], "wear_hours": [23]}),
+            pd.DataFrame({"start_utc": [day], "end_utc": [day + "T00:30Z"], "minutes": [30]}),
+        ),
         rollup_check=lambda db: pd.DataFrame(
             {"date": [day], "data_type": ["steps"], "diff": [1], "status": ["差あり"]}
         ),
         daily_metric_notes=lambda db: pd.DataFrame(
             {"date": [day], "missing_types": [["HRV"]], "main_sleep_minutes": [420]}
-        ),
-        gaps=lambda db: pd.DataFrame(
-            {"start_utc": [day], "end_utc": [day + "T00:30Z"], "minutes": [30]}
         ),
     )
     monkeypatch.setitem(sys.modules, "pha.quality", quality)
@@ -405,3 +406,16 @@ def test_mobile_existing(app):
         saved = events.list_events(db, "2020-01-01", "2020-01-01")
         assert sorted(saved.kind) == ["caffeine", "custom", "exercise_note", "late_meal", "nap_note", "note"]
 
+
+
+def test_only_selected_tab_is_computed(app, monkeypatch):
+    at, _path = app
+    monkeypatch.delenv("PHA_DASHBOARD_ALL_TABS")
+    at.run()
+    assert not at.exception
+    assert len(at.tabs[0].get("plotly_chart")) == 2
+    assert not at.tabs[1].get("plotly_chart") and not at.tabs[5].get("plotly_chart")
+    at.session_state["tab"] = "心拍数"
+    at.run()
+    assert not at.exception
+    assert at.tabs[1].get("plotly_chart") and not at.tabs[0].get("plotly_chart")

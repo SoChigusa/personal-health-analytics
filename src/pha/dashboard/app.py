@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import sqlite3
 from contextlib import closing
 from datetime import date, datetime, timedelta
@@ -82,9 +83,7 @@ def metadata(key):
 @st.cache_data(max_entries=4)
 def quality_data(key):
     with connect(key) as db:
-        presence = quality.presence_by_day(db)
-        wear = quality.wear_by_day(db)
-        gaps = quality.gaps(db)
+        presence, wear, gaps = quality.cached_tables(db)
         checks = quality.rollup_check(db)
         summary = quality.summary(db, tables=(presence, wear, gaps, checks))
         return summary, wear, presence, checks, quality.daily_metric_notes(db), gaps
@@ -228,7 +227,12 @@ def overview(key, start, end):
         lambda kinds: "、".join(NAMES.get(k, k) for k in kinds)
     )
     table(display(notes))
-    gaps = gaps.copy()
+
+
+def period_gaps(key, start, end):
+    if quality is None:
+        return None
+    gaps = quality_data(key)[-1].copy()
     for endpoint in ("start", "end"):
         gaps[endpoint + "_local"] = local_minutes(gaps[endpoint + "_utc"])
     return gaps[
@@ -769,6 +773,11 @@ def explanation(paths, summary, kind):
         )
 
 
+def show(tab):
+    # Tests set PHA_DASHBOARD_ALL_TABS to render every tab in one run.
+    return tab.open or os.getenv("PHA_DASHBOARD_ALL_TABS") == "1"
+
+
 def main():
     mobile = st.query_params.get("view") == "record"
     st.set_page_config(page_title="健康データ", layout="centered" if mobile else "wide")
@@ -810,7 +819,7 @@ def main():
         st.info("終了日を選択してください。")
         return
     start, end = dates
-    sessions, stages, rows, daily = observations(key, start, end)
+    # Only the selected tab is computed; the others wait until they are opened.
     a, b, c, recovery_tab, record_tab, analysis_tab, report_tab, d, e, preferences = st.tabs(
         [
             "概要",
@@ -823,13 +832,18 @@ def main():
             "活動",
             "日次指標",
             "設定",
-        ]
+        ],
+        key="tab",
+        on_change="rerun",
     )
-    with a:
+    if show(a):
+      with a:
         st.subheader("同期状態")
         table(display(sync))
-        gaps = overview(key, start, end)
-    with b:
+        overview(key, start, end)
+    if show(b):
+      with b:
+        gaps = period_gaps(key, start, end)
         if st.checkbox("1 日を選んで全点表示"):
             day = st.date_input("表示日", end, min_value=start, max_value=end)
             fig = heart(key, day, day)
@@ -845,31 +859,41 @@ def main():
                 display(gaps[["start_local", "end_local", "minutes"]]),
                 hide_index=True,
             )
-    with c:
+    if show(c):
+      with c:
+        sessions, stages, _, _ = observations(key, start, end)
         sleep(sessions, stages, *sleep_data(key, start, end), start)
-    with recovery_tab:
+    if show(recovery_tab):
+      with recovery_tab:
         recovery_summary(recovery_data(key, start, end), start)
         recovery_method()
-    with record_tab:
+    if show(record_tab):
+      with record_tab:
         records(key)
-    with analysis_tab:
+    if show(analysis_tab):
+      with analysis_tab:
         if quality is None:
             st.info("分析には装着時間の集計が必要です。")
         else:
             analysis(event_key, start, end)
-    with report_tab:
+    if show(report_tab):
+      with report_tab:
         if quality is None:
             st.info("レポートには装着時間の集計が必要です。")
         else:
             reports(event_key, latest)
-    with d:
-        activity(rows)
-    with e:
+    if show(d):
+      with d:
+        activity(observations(key, start, end)[2])
+    if show(e):
+      with e:
+        daily = observations(key, start, end)[3]
         if len(daily):
             chart(plot.plot_daily(daily))
         else:
             st.info("日次指標なし")
-    with preferences:
+    if show(preferences):
+      with preferences:
         settings.render(paths, quality is not None)
 
 
