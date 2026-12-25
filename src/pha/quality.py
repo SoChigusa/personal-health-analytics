@@ -25,10 +25,22 @@ def _local(prefix):
     return f"datetime(substr({stamp},1,19), coalesce(cast({offset} as integer),0)||' seconds')"
 
 
-def wear_by_day(conn, *, by_day=None, details=True):
+def _bound(since):
+    """UTC text bound one day before a local date, wide enough for any UTC offset."""
+    if since is None:
+        return "0000"
+    return (datetime.fromisoformat(since) - timedelta(days=1)).strftime("%Y-%m-%d")
+
+
+def wear_by_day(conn, *, by_day=None, details=True, since=None):
     """心拍数のサンプルがある分を重複なく数え、装着時間とみなす。"""
     if by_day is None:
-        by_day = wearing.minutes(conn)
+        if since is None:
+            by_day = wearing.minutes(conn)
+        else:
+            lower = datetime.fromisoformat(_bound(since))
+            by_day = wearing.minutes(conn, lower, datetime(9999, 1, 1))
+        by_day = {day: v for day, v in by_day.items() if since is None or day >= since}
     result = pd.DataFrame(
         [(day, len(values), len(values) / 60) for day, values in sorted(by_day.items())],
         columns=["date", "wear_minutes", "wear_hours"],
@@ -40,21 +52,21 @@ def wear_by_day(conn, *, by_day=None, details=True):
     extra = pd.read_sql_query(f"""
         WITH points AS (
             SELECT {_local('time')} AS local, point_key, time_utc FROM samples
-            WHERE likely(data_type='heart-rate')
+            WHERE likely(data_type='heart-rate') AND time_utc >= ?
         )
         SELECT date(local) date, min(local) first_local, max(local) last_local, count(distinct point_key) n_samples
         FROM points GROUP BY date(local) ORDER BY date
-    """, conn)
+    """, conn, params=(_bound(since),))
     return result.merge(extra, on="date")
 
 
-def gaps(conn, data_type="heart-rate", min_gap_minutes=15):
+def gaps(conn, data_type="heart-rate", min_gap_minutes=15, since=None):
     """Measure elapsed time in UTC, retaining both local endpoints."""
     # Pair each point with the previous one in SQL so only the gaps reach Python;
     # loading every heart-rate point would take more memory than a small home server has.
     pairs = pd.read_sql_query("""
         WITH points AS (
-            SELECT time_utc, utc_offset FROM samples WHERE data_type=? GROUP BY point_key
+            SELECT time_utc, utc_offset FROM samples WHERE data_type=? AND time_utc >= ? GROUP BY point_key
         ), ordered AS (
             SELECT time_utc, utc_offset,
                    lag(time_utc) OVER w AS start_utc, lag(utc_offset) OVER w AS start_offset,
@@ -63,7 +75,7 @@ def gaps(conn, data_type="heart-rate", min_gap_minutes=15):
         )
         SELECT start_utc, time_utc AS end_utc, start_offset, utc_offset AS end_offset
         FROM ordered WHERE minutes > ? ORDER BY julianday(time_utc)
-    """, conn, params=(data_type, min_gap_minutes - 1 / 60))
+    """, conn, params=(data_type, _bound(since), min_gap_minutes - 1 / 60))
     for column in ("start_utc", "end_utc"):
         pairs[column] = pd.to_datetime(pairs[column], format="ISO8601", utc=True)
     # Decide with exact timestamps; the SQL filter above only narrows the candidates.
@@ -79,17 +91,34 @@ def gaps(conn, data_type="heart-rate", min_gap_minutes=15):
     for row in pairs.itertuples():
         rows.append((local(row.start_utc, row.start_offset), local(row.end_utc, row.end_offset),
                      row.start_utc, row.end_utc, ends.at[row.Index]))
-    return pd.DataFrame(rows, columns=["start_local", "end_local", "start_utc", "end_utc", "minutes"])
+    result = pd.DataFrame(rows, columns=["start_local", "end_local", "start_utc", "end_utc", "minutes"])
+    if since is not None:
+        result = result[result.start_local >= pd.Timestamp(since)].reset_index(drop=True)
+    return result
 
 
-def presence_by_day(conn):
+def _counts(conn, since=None):
+    lower = _bound(since)
+    parts, params = [], []
+    sample_types = [r[0] for r in conn.execute("SELECT DISTINCT data_type FROM samples")]
+    for kind in sample_types:  # One type at a time, so the (data_type, time_utc) index applies.
+        parts.append(f"""SELECT date({_local("time")}) day, data_type, count(distinct point_key) n
+            FROM samples WHERE data_type=? AND time_utc >= ? GROUP BY 1,2""")
+        params += [kind, lower]
+    for table in ("intervals", "sessions"):
+        parts.append(f"""SELECT date({_local("start")}) day, data_type, count(distinct point_key) n
+            FROM {table} WHERE start_utc >= ? GROUP BY 1,2""")
+        params.append(lower)
+    parts.append("SELECT date day, data_type, 1 n FROM daily WHERE date >= ? GROUP BY 1,2")
+    params.append(lower)
+    counts = pd.read_sql_query(" UNION ALL ".join(parts), conn, params=params)
+    return counts if since is None else counts[counts.day >= since]
+
+
+def presence_by_day(conn, counts=None):
     """One row per calendar day. Missing observations remain NaN."""
-    parts = []
-    for table, expr in [("samples", _local("time")), ("intervals", _local("start")),
-                        ("sessions", _local("start")), ("daily", "date")]:
-        count = "1" if table == "daily" else "count(distinct point_key)"
-        parts.append(f"SELECT date({expr}) day, data_type, {count} n FROM {table} GROUP BY 1,2")
-    counts = pd.read_sql_query(" UNION ALL ".join(parts), conn)
+    if counts is None:
+        counts = _counts(conn)
     dates = list(counts.day)
     dates.extend(r[0] for r in conn.execute("SELECT DISTINCT date FROM api_daily_rollups"))
     dates.extend(r[0] for r in conn.execute(
@@ -246,3 +275,56 @@ def _run(args):
     index.write_text("\n".join(html), encoding="utf-8")
     print(index)
     return 0
+
+
+CACHE_VERSION = 1
+FULL_EVERY = timedelta(days=7)
+RECENT_DAYS = 2
+
+
+def cached_tables(conn, paths=None):
+    """Day counts, wear and gaps for the whole period, recomputing only recent days.
+
+    Heart rate adds tens of thousands of rows a day, so recomputing every day on each
+    dashboard visit gets slower without bound on a small home server. Results for older
+    days are kept in a file, and only the last few days are recomputed. Everything is
+    recomputed once a week, or when data older than the kept results appears.
+    """
+    import pickle
+
+    path = (paths or get_paths()).data_dir / "state" / "quality.pkl"
+    now = datetime.now(UTC)
+    first = conn.execute("SELECT min(date) FROM daily").fetchone()[0]
+    revision = list(conn.execute("SELECT count(*), max(fetch_id), max(ingested_at_utc) FROM ingested_fetches").fetchone())
+    try:
+        with path.open("rb") as stream:
+            saved = pickle.load(stream)
+        if (saved.get("version") != CACHE_VERSION or now - saved["full_utc"] > FULL_EVERY
+                or (first and saved["first"] and first < saved["first"])):
+            saved = None
+        elif saved.get("revision") == revision:  # Nothing new since the last computation.
+            return presence_by_day(conn, saved["counts"]), saved["wear"], saved["gaps"]
+    except (OSError, ValueError, EOFError, KeyError, AttributeError, pickle.UnpicklingError):
+        saved = None
+    if saved is None or saved["through"] is None:
+        since, saved = None, dict(full_utc=now)
+    else:
+        since = (datetime.fromisoformat(saved["through"]) - timedelta(days=RECENT_DAYS)).strftime("%Y-%m-%d")
+    counts, wear, missing = _counts(conn, since), wear_by_day(conn, since=since), gaps(conn, since=since)
+    if since is not None:
+        counts = pd.concat([saved["counts"][saved["counts"].day < since], counts], ignore_index=True)
+        wear = pd.concat([saved["wear"][saved["wear"].date < since], wear], ignore_index=True)
+        missing = pd.concat([saved["gaps"][saved["gaps"].start_local < pd.Timestamp(since)], missing],
+                            ignore_index=True)
+    days = list(counts.day) + list(wear.date)
+    result = dict(version=CACHE_VERSION, revision=revision, full_utc=saved["full_utc"], counts=counts, wear=wear, gaps=missing,
+                  through=max(days) if days else None, first=first if since is None else saved.get("first", first))
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(f".{now.timestamp():.0f}.tmp")
+        with tmp.open("wb") as stream:
+            pickle.dump(result, stream)
+        tmp.replace(path)
+    except OSError:
+        pass  # A read-only data folder only costs the speed-up.
+    return presence_by_day(conn, counts), wear, missing
