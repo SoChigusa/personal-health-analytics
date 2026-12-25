@@ -77,6 +77,18 @@ def record_link(paths, cfg, day):
     return link
 
 
+def dashboard_link(paths, cfg):
+    if in_container() and not (cfg.get("mobile") and cfg.get("mobile_url")):
+        return None
+    base = cfg["dashboard_url"]
+    if cfg.get("mobile"):
+        base = cfg.get("mobile_url") or local_url()
+    validate_url(base)
+    if cfg.get("mobile"):
+        return f"{base.rstrip('/')}/?key=" + access_key(paths or get_paths())
+    return base
+
+
 def compact(md):
     lines = []
     for line in md.splitlines():
@@ -185,11 +197,16 @@ def content(summary, weekly, cfg, warning, paths=None, today=None):
         plain = top_plain + "\n\n――― 詳しいデータ ―――\n\n" + md
     else:
         plain = md
-    if link:  # Also at the end, for readers who scrolled through the details.
+    if link and not head:  # Without the summary, the record button goes at the end.
         html += (f'<p><a href="{escape(link)}" style="display:inline-block;padding:12px 16px;'
                  f'background:#17665d;color:white;text-decoration:none;border-radius:6px">'
                  f'{label}</a></p>')
         plain += f"\n\n{label}\n{link}"
+    if dashboard := dashboard_link(paths, cfg):
+        html += (f'<p><a href="{escape(dashboard)}" style="display:inline-block;padding:11px 15px;'
+                 f'border:1px solid #17665d;color:#17665d;text-decoration:none;border-radius:6px">'
+                 f'ダッシュボードを開く</a></p>')
+        plain += f"\n\nダッシュボードを開く\n{dashboard}"
     html = ('<div style="max-width:600px;margin:auto;color:#193743;font:16px/1.6 sans-serif">'
             + html + "</div>")
     return subject, plain, html

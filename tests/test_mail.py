@@ -67,7 +67,10 @@ def test_mobile_content(monkeypatch):
     sample = dict(date="2026-12-20", sleep=dict(score=86), recovery=dict(score=62))
     _, plain, html = mail.content(sample, None, dict(mail.DEFAULT, mobile=True), "",
                                   today=date(2026, 12, 20))
-    assert html.count("test.local:8501?view=record&amp;date=2026-12-19&amp;key=example") == 2
+    assert html.count("test.local:8501?view=record&amp;date=2026-12-19&amp;key=example") == 1
+    assert html.index("前日の記録を入力する") < html.index("詳しいデータ")
+    assert 'href="http://test.local:8501/?key=example"' in html and html.endswith("ダッシュボードを開く</a></p></div>")
+    assert plain.endswith("ダッシュボードを開く\nhttp://test.local:8501/?key=example")
     assert html.count("<th ") == 4 and "基準の日数" not in plain
     assert "white-space:nowrap" in html
 

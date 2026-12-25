@@ -43,3 +43,4 @@ date	document	sha256	scan_candidates	summary
 2026-12-22	docs/nas.md	471c82d16ef2d46b6bdc79222fa2cf6e48b5ebf78b97be7ec93ee3e2ff679747	42	手順6に PHA_RETRY_MINUTES と、今朝の睡眠データが届くまで待って送る仕組みの説明を追加
 2026-12-22	docs/scheduling.md	f988adad435c84e0fbe67196aed6796e57c95801028301e54a2d61925eda96ee	30	コンテナでは睡眠データを待って送ること、手動や Mac の定期実行では待たずに未更新の注意を付けることを明記
 2026-12-22	docs/nas.md	3a5c430aaf3a30e26e6296993d3117176f127a9d2f8fa5290079b96c096079f0	42	記録の入力ページ（ポート8502）の説明、PHA_RECORD_PORT、既存の compose.yaml への追加手順（手順16）を追加。手順番号を繰り下げ
+2026-12-25	docs/scheduling.md	8dbcd2f18c4563f5c04bd0f93ef010aac78160edcc94484be71ee2bae889bb30	30	メール末尾の記録ボタンをダッシュボードへのリンクに変えた説明に更新
