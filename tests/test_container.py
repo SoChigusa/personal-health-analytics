@@ -162,3 +162,26 @@ def test_loop_retries_until_sleep_arrives(paths, monkeypatch):
     monkeypatch.setenv("PHA_RETRY_MINUTES", "1")
     with pytest.raises(ValueError):
         schedule.retry_interval()
+
+
+def test_loop_resumes_waiting_after_restart(paths, monkeypatch):
+    zone = ZoneInfo("America/Los_Angeles")
+    clock = [datetime(2026, 12, 26, 9, 20, tzinfo=zone)]
+    monkeypatch.setattr(schedule, "datetime", Mock(now=lambda z: clock[0], combine=datetime.combine,
+                                                   fromisoformat=datetime.fromisoformat))
+    state = paths.data_dir / "state/daily.json"
+    state.parent.mkdir(parents=True)
+    state.write_text(json.dumps(dict(last_run_utc=datetime(2026, 12, 26, 9, 10, tzinfo=zone).isoformat(),
+                                     waiting_date="2026-12-26")))
+    runs = []
+    monkeypatch.setattr(daily, "execute", lambda job: (0, runs.append(clock[0]) or []))
+
+    def sleep(seconds):
+        if runs:
+            raise SystemExit(0)
+        clock[0] += timedelta(seconds=seconds)
+
+    monkeypatch.setattr(schedule, "sleep", sleep)
+    with pytest.raises(SystemExit):
+        cli.main(["schedule", "run"])
+    assert [t.strftime("%H:%M") for t in runs] == ["09:40"]

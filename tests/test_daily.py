@@ -173,4 +173,19 @@ def test_wait_for_today(setup, monkeypatch):
     assert state["stages"]["mail"] == "waiting" and state["waiting_date"] == later.date().isoformat()
     assert run("--no-notify") == 0  # A manual run sends the latest report anyway.
     send.assert_called_once()
-    assert json.loads((paths.data_dir / "state/daily.json").read_text())["waiting_date"] is None
+    assert json.loads((paths.data_dir / "state/daily.json").read_text())["waiting_date"] == later.date().isoformat()
+
+
+def test_manual_run_keeps_waiting(setup, monkeypatch):
+    paths, _, _ = setup
+    demo.make_demo_db(paths.db_dir / DB_FILENAME, days=15)
+    monkeypatch.setattr(daily.mail, "send", Mock())
+    monkeypatch.setattr(daily.mail, "settings", lambda p: dict(daily.mail.DEFAULT, enabled=True))
+    with daily.closing(daily.ingest.connect(paths)) as conn:
+        latest = daily.report.daily_summary(conn)["date"]
+    later = datetime.fromisoformat(latest).replace(tzinfo=UTC) + daily.timedelta(days=1)
+    monkeypatch.setattr(daily, "datetime", Mock(now=lambda zone: later))
+    assert run("--wait-for-today", "--no-notify") == 0
+    assert run("--no-notify") == 0  # Sends the older report but keeps waiting for today's.
+    state = json.loads((paths.data_dir / "state/daily.json").read_text())
+    assert state["waiting_date"] == later.date().isoformat() and state["last_mailed_date"] == latest
