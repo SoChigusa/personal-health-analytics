@@ -1,7 +1,0 @@
-# arXiv の原稿と PDF は再配布しない（tools/fetch_papers.sh で取得し直せる）
-/papers/
-# Codex の実行ログ（最終メッセージ *.last.md は残す）
-/logs/*.log
-__pycache__/
-*.py[cod]
-.pytest_cache/

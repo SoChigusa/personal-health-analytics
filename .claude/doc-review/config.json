@@ -1,9 +1,7 @@
 {
   "documents": [
     "README.md",
-    "docs/**/*.md",
-    "research/dm-quantum-speedup/reports/**/*.md",
-    "research/dm-quantum-speedup/paper/**/*.tex"
+    "docs/**/*.md"
   ],
   "log": ".claude/doc-review/review_log.tsv",
   "companions": {},
