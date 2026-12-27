@@ -189,3 +189,23 @@ def test_manual_run_keeps_waiting(setup, monkeypatch):
     assert run("--no-notify") == 0  # Sends the older report but keeps waiting for today's.
     state = json.loads((paths.data_dir / "state/daily.json").read_text())
     assert state["waiting_date"] == later.date().isoformat() and state["last_mailed_date"] == latest
+
+
+def test_wait_after_yesterday_was_mailed(setup, monkeypatch):
+    paths, _, _ = setup
+    demo.make_demo_db(paths.db_dir / DB_FILENAME, days=15)
+    send = Mock()
+    monkeypatch.setattr(daily.mail, "send", send)
+    monkeypatch.setattr(daily.mail, "settings", lambda p: dict(daily.mail.DEFAULT, enabled=True))
+    with daily.closing(daily.ingest.connect(paths)) as conn:
+        latest = daily.report.daily_summary(conn)["date"]
+    day = datetime.fromisoformat(latest).replace(tzinfo=UTC)
+    monkeypatch.setattr(daily, "datetime", Mock(now=lambda zone: day))
+    assert run("--wait-for-today", "--no-notify") == 0  # The usual morning: today's report is mailed.
+    send.assert_called_once()
+    monkeypatch.setattr(daily, "datetime", Mock(now=lambda zone: day + daily.timedelta(days=1)))
+    assert run("--wait-for-today", "--no-notify") == 0  # Next morning, before the phone syncs.
+    state = json.loads((paths.data_dir / "state/daily.json").read_text())
+    assert state["stages"]["mail"] == "waiting"
+    assert state["waiting_date"] == (day + daily.timedelta(days=1)).date().isoformat()
+    send.assert_called_once()
