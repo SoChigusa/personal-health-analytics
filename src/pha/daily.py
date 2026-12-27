@@ -164,13 +164,16 @@ def _execute(args, paths):
                 elif key == "mail":
                     if cfg is None:
                         status = "failed"
-                    elif (not summary or results["sync"] == "auth_error" or
-                          summary["date"] <= (state["last_mailed_date"] or "")):
+                    elif not summary or results["sync"] == "auth_error":
                         status = "skipped"
                     elif wait and summary["date"] < today.isoformat():
                         # The device uploads last night's sleep only after the phone syncs.
+                        # Check this before "already mailed": on most mornings the newest
+                        # report is yesterday's, which was mailed the day before.
                         status = "waiting"
                         state["waiting_date"] = today.isoformat()
+                    elif summary["date"] <= (state["last_mailed_date"] or ""):
+                        status = "skipped"
                     else:
                         status = mail.deliver(paths, summary, week, cfg)
                         if status == "success":
