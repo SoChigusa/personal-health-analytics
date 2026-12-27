@@ -339,6 +339,11 @@ def waiting(data, day):
     return isinstance(state, dict) and state.get("waiting_date") == day.isoformat()
 
 
+def last_run(data, zone):
+    state = json.loads((data / "state/daily.json").read_text(encoding="utf-8"))
+    return datetime.fromisoformat(state["last_run_utc"]).astimezone(zone)
+
+
 def last_date(data, zone):
     try:
         state = json.loads((data / "state/daily.json").read_text(encoding="utf-8"))
@@ -381,14 +386,17 @@ def _loop(args):
                 print(f"記録の入力ページを開始できません（ポート {record_port}）", flush=True)
         job = argparse.Namespace(no_sync=False, no_notify=False, dry_run=False, weekly=weekly,
                                  wait_for_today=True)
-        attempted = retry = None
+        attempted = ran = None
         while True:
             now = datetime.now(zone)
             last = last_date(data, zone)
             target = next_run(now, clock, attempted if attempted == now.date() else last)
-            if retry and retry.date() == now.date() and waiting(data, now.date()):
-                # Retry until last night's sleep arrives, but never before PHA_DAILY_TIME.
-                target = min(target, retry)
+            if last == now.date() and waiting(data, now.date()):
+                # Retry until last night's sleep arrives, also after a restart, but never
+                # before PHA_DAILY_TIME. The saved state decides, not this process's memory.
+                retry = max(filter(None, (last_run(data, zone), ran))) + interval
+                earliest = next_run(now.replace(hour=0, minute=0, second=0, microsecond=0), clock, None)
+                target = min(target, max(retry, earliest))
             if target.timestamp() <= now.timestamp():
                 target = now
             delay = target.timestamp() - now.timestamp()
@@ -397,10 +405,9 @@ def _loop(args):
                 sleep(delay)
                 continue  # Check for a manual run while sleeping.
             print(f"毎朝の処理を開始 {now:%Y-%m-%d %H:%M %Z}", flush=True)
-            attempted = now.date()  # Avoid a tight loop if saving the state fails.
+            attempted, ran = now.date(), now  # Avoid a tight loop if saving the state fails.
             code, lines = daily.execute(job)
             print(*lines, f"終了コード {code}", sep="\n", flush=True)
-            retry = datetime.now(zone) + interval
     except (OSError, ValueError, LookupError) as exc:
         print(f"定期実行を開始・継続できません。時刻・地域・実行記録を確認してください（{type(exc).__name__}）")
         return 1

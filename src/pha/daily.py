@@ -127,6 +127,8 @@ def _execute(args, paths):
         previous = json.loads(state_path.read_text(encoding="utf-8"))
         state["last_mailed_date"] = previous.get("last_mailed_date")
         state["last_notified_date"] = previous.get("last_notified_date")
+        if previous.get("waiting_date") == today.isoformat():
+            state["waiting_date"] = previous["waiting_date"]  # Until today's report is mailed.
     except FileNotFoundError:
         pass
     except (OSError, ValueError, AttributeError):
@@ -173,6 +175,8 @@ def _execute(args, paths):
                         status = mail.deliver(paths, summary, week, cfg)
                         if status == "success":
                             state["last_mailed_date"] = summary["date"]
+                            if summary["date"] >= today.isoformat():
+                                state["waiting_date"] = None
                 elif key == "suggest":
                     with closing(ingest.connect(paths)) as conn:
                         count = len(suggest.generate(conn))
