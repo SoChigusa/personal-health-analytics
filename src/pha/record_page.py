@@ -283,6 +283,14 @@ class Handler(BaseHTTPRequestHandler):
             saved = "saved=1" in urlsplit(self.path).query
             self._send(200, page(self.paths, day, key, saved=saved))
 
+    def do_HEAD(self):  # Some mail apps check a link before opening it.
+        request = self._request()
+        if request:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+
     def do_POST(self):
         request = self._request()
         if not request:

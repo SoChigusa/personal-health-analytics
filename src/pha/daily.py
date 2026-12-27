@@ -14,7 +14,30 @@ LABELS = dict(sync="差分同期", daily="日次レポート", weekly="週次レ
 STATUS = dict(success="成功", failed="失敗", skipped="省略", auth_error=LOGIN,
               sent="成功", unavailable="利用不可（通知の手段が見つかりません）",
               disabled="無効", readonly="失敗：" + READONLY,
-              waiting="待機（今朝の睡眠データがまだ届いていません。届きしだい送ります）")
+              waiting="待機（今朝の睡眠データがまだ届いていません。届きしだい送ります）",
+              waking="待機（起きたことの確認待ち。睡眠の終了後の歩数が増えしだい送ります）")
+AWAKE_STEPS, AWAKE_MINUTES = 400, 45
+
+
+def _awake(paths, now):
+    """Whether the newest sleep looks like the end of the night, not a short trip out of bed.
+
+    A sleep session reaches the API once the device ends it, so getting up for a few
+    minutes in the night can upload the first half of the night on its own. Steps after
+    the end tell the two apart: a trip to the bathroom takes far fewer steps than a morning.
+    """
+    steps = int(os.getenv("PHA_AWAKE_STEPS", AWAKE_STEPS))
+    minutes = int(os.getenv("PHA_AWAKE_MINUTES", AWAKE_MINUTES))
+    with closing(ingest.connect(paths)) as conn:
+        end = conn.execute("SELECT max(end_utc) FROM sessions WHERE data_type='sleep'").fetchone()[0]
+        if end is None:
+            return True
+        walked, elapsed = conn.execute("""SELECT
+            (SELECT coalesce(sum(value), 0) FROM intervals
+             WHERE data_type='steps' AND field='count' AND start_utc >= ?1),
+            (julianday(?2) - julianday(substr(?1, 1, 19))) * 1440""",
+            (end, now.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S"))).fetchone()
+    return walked >= steps and elapsed >= minutes
 
 
 def _sync(paths, zone, progress=None):
@@ -174,6 +197,9 @@ def _execute(args, paths):
                         state["waiting_date"] = today.isoformat()
                     elif summary["date"] <= (state["last_mailed_date"] or ""):
                         status = "skipped"
+                    elif wait and not _awake(paths, now):
+                        status = "waking"
+                        state["waiting_date"] = today.isoformat()
                     else:
                         status = mail.deliver(paths, summary, week, cfg)
                         if status == "success":

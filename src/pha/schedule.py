@@ -238,7 +238,8 @@ STAGES = {"sync": "差分同期", "daily": "日次レポート", "weekly": "週�
 RESULTS = {"success": "成功", "skipped": "省略", "failed": "失敗", "auth_error": "再ログインが必要",
            "sent": "送信", "unavailable": "利用不可", "disabled": "無効",
            "readonly": "保存先に書き込めない",
-           "waiting": "今朝の睡眠データ待ち"}
+           "waiting": "今朝の睡眠データ待ち",
+           "waking": "起きたことの確認待ち"}
 
 
 def _local_time(value):
