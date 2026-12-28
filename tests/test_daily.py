@@ -201,6 +201,7 @@ def test_wait_after_yesterday_was_mailed(setup, monkeypatch):
         latest = daily.report.daily_summary(conn)["date"]
     day = datetime.fromisoformat(latest).replace(tzinfo=UTC)
     monkeypatch.setattr(daily, "datetime", Mock(now=lambda zone: day))
+    monkeypatch.setattr(daily, "_awake", lambda paths, now: True)
     assert run("--wait-for-today", "--no-notify") == 0  # The usual morning: today's report is mailed.
     send.assert_called_once()
     monkeypatch.setattr(daily, "datetime", Mock(now=lambda zone: day + daily.timedelta(days=1)))
@@ -208,4 +209,29 @@ def test_wait_after_yesterday_was_mailed(setup, monkeypatch):
     state = json.loads((paths.data_dir / "state/daily.json").read_text())
     assert state["stages"]["mail"] == "waiting"
     assert state["waiting_date"] == (day + daily.timedelta(days=1)).date().isoformat()
+    send.assert_called_once()
+
+
+def test_wait_until_awake(setup, monkeypatch):
+    paths, _, _ = setup
+    demo.make_demo_db(paths.db_dir / DB_FILENAME, days=15)
+    send = Mock()
+    monkeypatch.setattr(daily.mail, "send", send)
+    monkeypatch.setattr(daily.mail, "settings", lambda p: dict(daily.mail.DEFAULT, enabled=True))
+    with daily.closing(daily.ingest.connect(paths)) as conn:
+        latest = daily.report.daily_summary(conn)["date"]
+        end = conn.execute("SELECT max(end_utc) FROM sessions WHERE data_type='sleep'").fetchone()[0]
+        conn.execute("DELETE FROM intervals WHERE data_type='steps' AND start_utc >= ?", (end,))
+        conn.commit()
+    later = datetime.fromisoformat(latest).replace(tzinfo=UTC) + daily.timedelta(hours=23)
+    monkeypatch.setattr(daily, "datetime", Mock(now=lambda zone: later))
+    assert run("--wait-for-today", "--no-notify") == 0  # Few steps since the end: maybe back in bed.
+    state = json.loads((paths.data_dir / "state/daily.json").read_text())
+    assert state["stages"]["mail"] == "waking" and state["waiting_date"] == latest
+    send.assert_not_called()
+    with daily.closing(daily.ingest.connect(paths)) as conn:
+        conn.execute("""INSERT INTO intervals (data_type, point_key, field, start_utc, end_utc, value, fetch_id)
+                        VALUES ('steps', 'walk', 'count', ?, ?, 500, 'test')""", (end, end))
+        conn.commit()
+    assert run("--wait-for-today", "--no-notify") == 0
     send.assert_called_once()

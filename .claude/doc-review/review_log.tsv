@@ -44,3 +44,5 @@ date	document	sha256	scan_candidates	summary
 2026-12-22	docs/scheduling.md	f988adad435c84e0fbe67196aed6796e57c95801028301e54a2d61925eda96ee	30	コンテナでは睡眠データを待って送ること、手動や Mac の定期実行では待たずに未更新の注意を付けることを明記
 2026-12-22	docs/nas.md	3a5c430aaf3a30e26e6296993d3117176f127a9d2f8fa5290079b96c096079f0	42	記録の入力ページ（ポート8502）の説明、PHA_RECORD_PORT、既存の compose.yaml への追加手順（手順16）を追加。手順番号を繰り下げ
 2026-12-25	docs/scheduling.md	8dbcd2f18c4563f5c04bd0f93ef010aac78160edcc94484be71ee2bae889bb30	30	メール末尾の記録ボタンをダッシュボードへのリンクに変えた説明に更新
+2026-12-27	docs/nas.md	d7ec49bb5a457d05b19f50837d6587d6ab52ac706d39580fa23c003a830e17ed	42	起きたことの確認（歩数と経過時間）の説明と PHA_AWAKE_STEPS / PHA_AWAKE_MINUTES を追加。表の外に出ていた PHA_WEEKLY の行を表に戻した
+2026-12-27	docs/scheduling.md	d72c89bc0ae129a92b1a77b40afb67af24261b3fb6876ff5eed8195a9a561693	30	コンテナでは起きて歩き始めたことも確かめてから送ることを追記
