@@ -234,12 +234,13 @@ def _last_run(data, emit):
 
 
 STAGES = {"sync": "差分同期", "daily": "日次レポート", "weekly": "週次レポート",
-          "suggest": "提案の更新", "notify": "通知", "mail": "メール"}
+          "suggest": "提案の更新", "notify": "通知", "mail": "メール",
+          "history": "過去の履歴の取り込み"}
 RESULTS = {"success": "成功", "skipped": "省略", "failed": "失敗", "auth_error": "再ログインが必要",
            "sent": "送信", "unavailable": "利用不可", "disabled": "無効",
            "readonly": "保存先に書き込めない",
            "waiting": "今朝の睡眠データ待ち",
-           "waking": "起きたことの確認待ち"}
+           "waking": "起きたことの確認待ち", "done": "完了", "paused": "中断（次回続けます）"}
 
 
 def _local_time(value):

@@ -27,6 +27,7 @@ def setup(tmp_path, monkeypatch):
     send = Mock(return_value="sent")
     monkeypatch.setattr(daily.sync, "run_sync", sync)
     monkeypatch.setattr(daily.notify, "send", send)
+    monkeypatch.setattr(daily.backfill, "run", Mock(return_value=({}, False)))
     return daily.get_paths(), sync, send
 
 
@@ -230,8 +231,26 @@ def test_wait_until_awake(setup, monkeypatch):
     assert state["stages"]["mail"] == "waking" and state["waiting_date"] == latest
     send.assert_not_called()
     with daily.closing(daily.ingest.connect(paths)) as conn:
-        conn.execute("""INSERT INTO intervals (data_type, point_key, field, start_utc, end_utc, value, fetch_id)
+        conn.execute("""INSERT INTO intervals (data_type, point_key, field, start_utc, end_utc, value, fetch_no)
                         VALUES ('steps', 'walk', 'count', ?, ?, 500, 'test')""", (end, end))
         conn.commit()
     assert run("--wait-for-today", "--no-notify") == 0
     send.assert_called_once()
+
+
+def test_history_stage(setup, monkeypatch):
+    paths, sync, send = setup
+    demo.make_demo_db(paths.db_dir / DB_FILENAME, days=15)
+    stuck = {"heart-rate": {"done": False, "error": "HTTP 503", "points": 0}}
+    monkeypatch.setattr(daily.backfill, "run", Mock(return_value=(stuck, True)))
+    assert run("--no-notify") == 0  # A paused import never fails the morning run.
+    state = json.loads((paths.data_dir / "state/daily.json").read_text())
+    assert state["stages"]["history"] == "paused"
+    finished = Mock()
+    monkeypatch.setattr(daily.backfill, "run", finished)
+    monkeypatch.setattr(daily.backfill, "load", lambda p: {
+        name: {"done": True, "points": 0} for name in daily.fetch.DEFAULT_TYPES})
+    assert run("--no-notify") == 0
+    finished.assert_not_called()
+    state = json.loads((paths.data_dir / "state/daily.json").read_text())
+    assert state["stages"]["history"] == "done"

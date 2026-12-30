@@ -46,3 +46,6 @@ date	document	sha256	scan_candidates	summary
 2026-12-25	docs/scheduling.md	8dbcd2f18c4563f5c04bd0f93ef010aac78160edcc94484be71ee2bae889bb30	30	メール末尾の記録ボタンをダッシュボードへのリンクに変えた説明に更新
 2026-12-27	docs/nas.md	d7ec49bb5a457d05b19f50837d6587d6ab52ac706d39580fa23c003a830e17ed	42	起きたことの確認（歩数と経過時間）の説明と PHA_AWAKE_STEPS / PHA_AWAKE_MINUTES を追加。表の外に出ていた PHA_WEEKLY の行を表に戻した
 2026-12-27	docs/scheduling.md	d72c89bc0ae129a92b1a77b40afb67af24261b3fb6876ff5eed8195a9a561693	30	コンテナでは起きて歩き始めたことも確かめてから送ることを追記
+2026-12-30	README.md	ffcfe85c6ea6f89575382dd06345131d019935c12dc50a4fd175c9a1009f6700	85	過去の履歴の取り込み節、原本の圧縮、構造バージョン4の表と説明を追加。原本・取得識別子は既出の定義に合わせ、ハッシュ値・gzip は一般的な用法
+2026-12-30	docs/scheduling.md	3a24f0ee88531a7b98170a1c7b7b4868c8764412a9a5249faa022ebec1691fff	31	毎朝の処理に第7段階（原本の圧縮と過去の履歴の取り込み）と進み具合の保存先を追加。README の節へリンク
+2026-12-30	docs/privacy-policy.md	9cf00b24e955df9acd3f9fdc7090c4794a34b1f6482c7ce06d48f24abb62b966	91	保存期間の上限を設けず自動削除しないことを追記
