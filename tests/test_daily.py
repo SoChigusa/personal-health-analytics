@@ -254,3 +254,24 @@ def test_history_stage(setup, monkeypatch):
     finished.assert_not_called()
     state = json.loads((paths.data_dir / "state/daily.json").read_text())
     assert state["stages"]["history"] == "done"
+
+
+def test_stale_sync_notice(setup, monkeypatch):
+    paths, _, _ = setup
+    demo.make_demo_db(paths.db_dir / DB_FILENAME, days=15)
+    monkeypatch.setattr(daily.mail, "settings", lambda p: dict(daily.mail.DEFAULT, enabled=True))
+    monkeypatch.setattr(daily.mail, "send", Mock())
+    alert = Mock(return_value="success")
+    monkeypatch.setattr(daily.mail, "stale_alert", alert)
+    last = datetime(2026, 1, 2, 6, tzinfo=UTC)  # About three days before the run.
+    monkeypatch.setattr(daily, "last_data", lambda p: last)
+    assert run("--wait-for-today", "--no-notify") == 0
+    alert.assert_called_once()
+    assert alert.call_args.args[2] == last
+    state = json.loads((paths.data_dir / "state/daily.json").read_text())
+    assert state["last_stale_alert_date"] == "2026-01-05"
+    assert "同期切れの知らせを送信" in (paths.data_dir / "logs/daily-20260105.log").read_text()
+    assert run("--wait-for-today", "--no-notify") == 0
+    alert.assert_called_once()  # At most once a day.
+    monkeypatch.setattr(daily, "last_data", lambda p: datetime(2026, 1, 4, 12, tzinfo=UTC))
+    assert daily.stale(paths, datetime(2026, 1, 5, tzinfo=UTC)) is None

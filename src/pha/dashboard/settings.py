@@ -32,6 +32,14 @@ def sidebar(paths):
     with st.sidebar:
         if not storage_writable(paths):
             st.error(READONLY + "。同期と記録の保存ができません。")
+        try:
+            last = daily.stale(paths, datetime.now(local_zone()))
+        except (OSError, sqlite3.Error, ValueError):
+            last = None
+        if last:
+            st.warning(f"機器のデータが {last.astimezone(local_zone()):%m/%d %H:%M} から届いていません。"
+                       "スマホで Google Health アプリを開いて同期してください。"
+                       "機器が保存できるのはおよそ7日分です。")
         if st.button("今すぐ同期", key="sync_now"):
             messages = []
             with st.status("同期中…") as status:

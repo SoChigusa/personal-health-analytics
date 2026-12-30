@@ -4,6 +4,7 @@ from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
 import json
 import os
+import sqlite3
 
 from . import anomaly, auth, backfill, fetch, ingest, mail, notify, record_page, report, resources, suggest, sync
 from .config import READONLY, get_paths, in_container, storage_writable
@@ -18,6 +19,33 @@ STATUS = dict(success="成功", failed="失敗", skipped="省略", auth_error=LO
               waiting="待機（今朝の睡眠データがまだ届いていません。届きしだい送ります）",
               waking="待機（起きたことの確認待ち。睡眠の終了後の歩数が増えしだい送ります）")
 AWAKE_STEPS, AWAKE_MINUTES = 400, 45
+STALE_HOURS = 48
+_parse = datetime.fromisoformat  # Kept apart from the clock, which tests replace.
+
+
+def last_data(paths):
+    """When the newest heart-rate or step record was measured (UTC), or None."""
+    path = paths.db_dir / ingest.DB_FILENAME
+    if not path.is_file():
+        return None
+    # Read only: opening the dashboard must not create a database.
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
+        try:
+            newest = conn.execute("""SELECT max(t) FROM (
+                SELECT max(time_utc) t FROM samples WHERE data_type='heart-rate'
+                UNION ALL SELECT max(end_utc) FROM intervals WHERE data_type='steps')""").fetchone()[0]
+        except sqlite3.OperationalError:
+            return None
+    if not newest:
+        return None
+    return _parse(newest.replace("Z", "+00:00"))
+
+
+def stale(paths, now):
+    """The newest record's time if nothing newer has arrived for PHA_STALE_HOURS (default 48)."""
+    last = last_data(paths)
+    hours = float(os.getenv("PHA_STALE_HOURS", STALE_HOURS))
+    return last if last and (now - last).total_seconds() >= hours * 3600 else None
 
 
 def _awake(paths, now):
@@ -166,13 +194,14 @@ def _execute(args, paths):
     log = paths.data_dir / "logs" / f"daily-{today:%Y%m%d}.log"
     results = {}
     state = dict(last_run_utc=now.isoformat(), stages=results, last_notified_date=None,
-                 last_mailed_date=None, waiting_date=None)
+                 last_mailed_date=None, waiting_date=None, last_stale_alert_date=None)
     wait = getattr(args, "wait_for_today", False)
     lines = []
     try:
         previous = json.loads(state_path.read_text(encoding="utf-8"))
         state["last_mailed_date"] = previous.get("last_mailed_date")
         state["last_notified_date"] = previous.get("last_notified_date")
+        state["last_stale_alert_date"] = previous.get("last_stale_alert_date")
         if previous.get("waiting_date") == today.isoformat():
             state["waiting_date"] = previous["waiting_date"]  # Until today's report is mailed.
     except FileNotFoundError:
@@ -208,6 +237,17 @@ def _execute(args, paths):
                     else:
                         week = data
                 elif key == "mail":
+                    if cfg is not None and results.get("sync") == "success" \
+                            and state["last_stale_alert_date"] != today.isoformat() \
+                            and (last := stale(paths, now)):
+                        # The phone has not uploaded for a while; the regular mail waits for
+                        # today's data, so this short notice goes out on its own, once a day.
+                        try:
+                            mail.stale_alert(paths, cfg, last, now, zone)
+                            state["last_stale_alert_date"] = today.isoformat()
+                            detail = "同期切れの知らせを送信"
+                        except Exception:
+                            detail = "同期切れの知らせの送信に失敗"
                     if cfg is None:
                         status = "failed"
                     elif not summary or results["sync"] == "auth_error":
