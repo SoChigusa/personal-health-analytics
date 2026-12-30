@@ -51,3 +51,7 @@ date	document	sha256	scan_candidates	summary
 2026-12-30	docs/privacy-policy.md	9cf00b24e955df9acd3f9fdc7090c4794a34b1f6482c7ce06d48f24abb62b966	91	保存期間の上限を設けず自動削除しないことを追記
 2026-12-30	docs/scheduling.md	55432fb8e9278eb1e95bdeea4e0c195c58eab0a22767610b6323ee3b9694c8f1	33	同期が止まったときの知らせの節を追加。機器の保存日数は未確認である旨を明記、環境変数名は設定値としてのみ記載
 2026-12-30	docs/nas.md	a839253b2e40ad72d40ce70f7d6d9d31a32d97590e8293e5e8e278794ed2b4af	42	手順6の表に PHA_STALE_HOURS を追加し、説明節へリンク
+2026-12-30	docs/scheduling.md	5408315f5b36885e6fc9aacd7c19a03138228ea632e5680632344b617399dc47	41	毎朝の助言の節を追加（送る時機・内容・書かせ方・失敗時・記録・有効化・費用）。LLM と AI は既出の定義に合わせ、提案の状態名は画面の表記「採用」に統一。定期実行で送らない旨の記述を例外付きに修正
+2026-12-30	docs/nas.md	6440339f6c3906b8e8a565755dd8eb0379f5ce4012ff6ae6cde9e5fc9a81d619	42	手順8を説明と毎朝の助言の両方に対応させ、以前の compose.yaml に scheduler の行を足す方法を追加
+2026-12-30	README.md	05d465a1cb9f4fdb398b31120eae3b09b8e0332b51388512a9eb213c8ed7f614	85	第9節の LLM 送信の記述を、毎朝の助言の例外付きに修正
+2026-12-30	docs/privacy-policy.md	f38d1890734331e80ff16c1268ee537182f78970f7b5809f2182709f849684b9	91	AI サービスへの送信に、毎朝の助言を有効にした場合の自動送信と範囲を追記

@@ -120,7 +120,29 @@ def _drop_lead(md):
     return head + rest.partition("\n\n")[2]
 
 
-def _top_html(head, link, label):
+def _advice_html(text):
+    items, parts = [], []
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith(("- ", "・")):
+            items.append(f'<li style="margin:4px 0">{escape(line.lstrip("-・ ").strip())}</li>')
+            continue
+        if items:
+            parts.append('<ul style="margin:6px 0;padding-left:20px">' + "".join(items) + "</ul>")
+            items = []
+        if line:
+            parts.append(f'<p style="margin:6px 0">{escape(line)}</p>')
+    if items:
+        parts.append('<ul style="margin:6px 0;padding-left:20px">' + "".join(items) + "</ul>")
+    return ('<div style="background:#f3f6fb;border-left:4px solid #5b7fb5;padding:8px 12px;margin:12px 0">'
+            '<div style="font-weight:bold;color:#2f4f7f">今日の助言（AI）</div>' + "".join(parts)
+            + f'<div style="font-size:12px;color:#678">{ADVICE_NOTE}</div></div>')
+
+
+ADVICE_NOTE = "AI が上の数値から作成した文章です。誤りを含むことがあります。医療的な評価ではありません。"
+
+
+def _top_html(head, link, label, advice=None):
     parts = [f'<h1 style="font-size:22px;margin:0 0 8px">{escape(head["title"])}</h1>']
     if head["stale"]:
         parts.append('<p style="background:#fff4d6;border-left:4px solid #e0a800;padding:8px;'
@@ -136,6 +158,8 @@ def _top_html(head, link, label):
             for t in head["tiles"])
         parts.append(f'<table style="width:100%;border-collapse:collapse"><tr>{cells}</tr></table>')
     parts.extend(f'<p style="margin:10px 0">{escape(x)}</p>' for x in head["sentences"])
+    if advice:
+        parts.append(_advice_html(advice))
     if link:
         parts.append(f'<p><a href="{escape(link)}" style="display:inline-block;padding:12px 16px;'
                      f'background:#17665d;color:white;text-decoration:none;border-radius:6px">'
@@ -143,7 +167,7 @@ def _top_html(head, link, label):
     return "".join(parts)
 
 
-def _top_plain(head, link, label):
+def _top_plain(head, link, label, advice=None):
     lines = [head["title"]]
     if head["stale"]:
         lines += ["", "※ " + head["stale"]]
@@ -152,12 +176,14 @@ def _top_plain(head, link, label):
         lines += [f"{t['label']} {t['value']}" + (f"（{t['note']}）" if t["note"] else "")
                   for t in head["tiles"]]
     lines += [""] + head["sentences"]
+    if advice:
+        lines += ["", "【今日の助言（AI）】", advice.strip(), ADVICE_NOTE]
     if link:
         lines += ["", label, link]
     return "\n".join(lines)
 
 
-def content(summary, weekly, cfg, warning, paths=None, today=None):
+def content(summary, weekly, cfg, warning, paths=None, today=None, advice=None):
     day = date.fromisoformat(summary["date"])
     if today is None:
         from .resources import local_zone
@@ -192,7 +218,8 @@ def content(summary, weekly, cfg, warning, paths=None, today=None):
     divider = ('<h2 style="font-size:15px;color:#456;border-top:1px solid #ccd;'
                'padding-top:12px;margin-top:20px">詳しいデータ</h2>')
     if head:
-        top_html, top_plain = _top_html(head, link, label), _top_plain(head, link, label)
+        top_html = _top_html(head, link, label, advice)
+        top_plain = _top_plain(head, link, label, advice)
         html = top_html + divider + html
         plain = top_plain + "\n\n――― 詳しいデータ ―――\n\n" + md
     else:
@@ -244,14 +271,14 @@ def send(paths, parts, account=None):
         raise MailError("メール送信に失敗しました。")
 
 
-def deliver(paths, summary, weekly, cfg):
+def deliver(paths, summary, weekly, cfg, advice=None):
     warning = ""
     expiry = identity(paths).get("refresh_expiry")
     if cfg["expiry"] and expiry:
         remaining = datetime.fromisoformat(expiry) - datetime.now(UTC)
         if timedelta() < remaining <= timedelta(days=1):
             warning = "24時間以内に認可が失効します。pha auth login --with-mail で再サインインしてください。"
-    parts = content(summary, weekly, cfg, warning, paths)
+    parts = content(summary, weekly, cfg, warning, paths, advice=advice)
     if not parts:
         return "skipped"
     send(paths, parts, cfg.get("account", ""))

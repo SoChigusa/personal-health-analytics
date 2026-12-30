@@ -6,7 +6,7 @@ import json
 import os
 import sqlite3
 
-from . import anomaly, auth, backfill, fetch, ingest, mail, notify, record_page, report, resources, suggest, sync
+from . import advice, anomaly, auth, backfill, fetch, ingest, mail, notify, record_page, report, resources, suggest, sync
 from .config import READONLY, get_paths, in_container, storage_writable
 
 LOGIN = "再ログインが必要です：ダッシュボードの「設定」でサインインしてください（端末では pha auth login）"
@@ -264,7 +264,13 @@ def _execute(args, paths):
                         status = "waking"
                         state["waiting_date"] = today.isoformat()
                     else:
-                        status = mail.deliver(paths, summary, week, cfg)
+                        tip = None
+                        try:  # Off unless the user turned on the morning advice.
+                            tip = advice.create(paths, summary)
+                            detail = "助言あり" if tip else ""
+                        except Exception:
+                            detail = "助言の作成に失敗（まとめだけ送りました）"
+                        status = mail.deliver(paths, summary, week, cfg, advice=tip)
                         if status == "success":
                             state["last_mailed_date"] = summary["date"]
                             if summary["date"] >= today.isoformat():

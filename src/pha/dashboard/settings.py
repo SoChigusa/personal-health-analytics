@@ -232,6 +232,42 @@ def ai(paths):
             refresh("説明を無効にしました。")
     except (ValueError, OSError):
         st.error("入力内容と設定の保存先を確認してください。")
+    morning_advice(paths, current)
+
+
+def morning_advice(paths, current):
+    from pha import advice
+
+    st.markdown("**毎朝の助言**")
+    on = advice.enabled(paths)
+    st.text("有効" if on else "無効（既定）")
+    st.write("有効にすると、毎朝メールを作るときに1回だけ、上の送信先に集計値を自動で送り、"
+             "今日できる行動の助言をメールの冒頭に載せます。送るのは、説明と同じ今朝の集計に加えて、"
+             "直近2週間の主な指標の日ごとの値、あなたのデータで見つかった傾向、取り組み中の実験と提案です。"
+             "メモ、細かい時系列、識別子、位置情報は送りません。送った内容と応答は data/llm_log に保存します。")
+    if in_container():
+        st.caption("NAS では、API キーを scheduler にも渡す必要があります（compose.yaml の OPENAI_API_KEY の行）。")
+    if current.get("consent") is not True:
+        st.caption("先に上の「AI による説明」を有効にしてください。")
+        return
+    with st.expander("今朝の送信内容を確認"):
+        try:
+            st.json(advice.preview(paths))
+        except (ValueError, OSError, sqlite3.Error, KeyError, TypeError):
+            st.caption("今朝のレポートがないため、送信内容を表示できません。")
+    try:
+        if on:
+            if st.button("毎朝の助言を無効にする"):
+                advice.set_enabled(paths, False)
+                refresh("毎朝の助言を無効にしました。")
+            return
+        agreed = st.checkbox(f"毎朝、上の内容を {current['base_url']} に自動で送ることに同意する",
+                             key="advice_agree")
+        if st.button("毎朝の助言を有効にする", disabled=not agreed) and agreed:
+            advice.set_enabled(paths, True)
+            refresh("毎朝の助言を有効にしました。次の朝のメールから載ります。")
+    except (ValueError, OSError):
+        st.error("設定を保存できませんでした。")
 
 
 def routine(paths):
