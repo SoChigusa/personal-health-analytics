@@ -28,7 +28,10 @@ services:
     mem_limit: 450m
   scheduler:
     <<: *common
-    environment: *environment
+    environment:
+      <<: *environment
+      # 毎朝の助言を使う場合だけ、.env に設定してから次の行のコメントを外す
+      # OPENAI_API_KEY: ${OPENAI_API_KEY}
     command: ["pha", "schedule", "run"]
     ports:
       - "8502:8502"  # 記録の入力ページ

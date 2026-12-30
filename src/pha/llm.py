@@ -326,10 +326,22 @@ def check_connection(config):
 
 def save_config(paths, config, consent=None):
     _check(config)
+    try:
+        previous = _load(paths)
+    except ValueError:
+        previous = {}
     if consent is None:
         config["consent"] = False
     else:
         config.update(consent=consent, consented_at=datetime.now(UTC).isoformat() if consent else None)
+    # The morning advice is a separate consent. Keep it only while the destination is unchanged.
+    keep = consent is True and previous.get("advice") is True and previous.get("base_url") == config["base_url"]
+    config.update(advice=keep, advice_consented_at=previous.get("advice_consented_at") if keep else None)
+    write_config(paths, config)
+
+
+def write_config(paths, config):
+    _check(config)
     paths.secrets_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     (paths.secrets_dir / "llm.json").write_text(json.dumps(config), encoding="utf-8")
 
@@ -395,10 +407,14 @@ def _filter(text):
 
 
 def explain(summary, kind, paths) -> dict:
+    return send(paths, build_messages(summary, kind))
+
+
+def send(paths, messages) -> dict:
+    """Send already validated messages to the configured service and log both sides."""
     config = _load(paths)
     if config.get("consent") is not True:
         raise ValueError(DISABLED)
-    messages = build_messages(summary, kind)
     key = read_key(config)
     url = config["base_url"]
     body = dict(model=config["model"], messages=messages, temperature=0.2)

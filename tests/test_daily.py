@@ -275,3 +275,19 @@ def test_stale_sync_notice(setup, monkeypatch):
     alert.assert_called_once()  # At most once a day.
     monkeypatch.setattr(daily, "last_data", lambda p: datetime(2026, 1, 4, 12, tzinfo=UTC))
     assert daily.stale(paths, datetime(2026, 1, 5, tzinfo=UTC)) is None
+
+
+@pytest.mark.parametrize("outcome", ["text", "error"])
+def test_mail_with_advice(setup, monkeypatch, outcome):
+    paths, _, _ = setup
+    demo.make_demo_db(paths.db_dir / DB_FILENAME, days=15)
+    monkeypatch.setattr(daily.mail, "settings", lambda p: dict(daily.mail.DEFAULT, enabled=True))
+    deliver = Mock(return_value="success")
+    monkeypatch.setattr(daily.mail, "deliver", deliver)
+    create = Mock(return_value="今日は散歩を。") if outcome == "text" else Mock(side_effect=ValueError("x"))
+    monkeypatch.setattr(daily.advice, "create", create)
+    assert run("--no-notify") == 0  # A failed advice never stops the morning mail.
+    deliver.assert_called_once()
+    assert deliver.call_args.kwargs["advice"] == ("今日は散歩を。" if outcome == "text" else None)
+    log = (paths.data_dir / "logs/daily-20260105.log").read_text()
+    assert ("助言あり" if outcome == "text" else "助言の作成に失敗") in log

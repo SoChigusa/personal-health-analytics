@@ -64,10 +64,18 @@
 
 7. **アクセス鍵をログに表示するか決めます。** 既定では、dashboard が起動するたびに、ダッシュボードを開くための鍵付きのアドレスを Container Manager のログに1回表示します。このアドレスを知っている人は、健康データと設定を見られます。ログを人と共有しないでください。表示しない場合は、**初めて起動する前に** `PHA_SHOW_ACCESS_URL` を `"0"` にします。後から変えても、それまでのログは消えません。鍵が漏れたときは、「設定」→「メール」でアクセス鍵を作り直します。
 
-8. **AI による説明を使う場合だけ、OpenAI の API キーを設定します。** Mac のキーチェーンは NAS では使えないので、ファイルで渡します。
+8. **AI による説明か毎朝の助言を使う場合だけ、OpenAI の API キーを設定します。** Mac のキーチェーンは NAS では使えないので、ファイルで渡します。
    1. `compose.yaml` と同じフォルダに `.env` という名前のファイルを作り、`OPENAI_API_KEY=` に続けて自分のキーを書きます。このファイルは自分だけが読めるようにします。
-   2. `compose.yaml` の `# OPENAI_API_KEY: ${OPENAI_API_KEY}` の行頭の `# ` を消します。`compose.yaml` にはキーそのものを書かないでください。
+   2. `compose.yaml` にある `# OPENAI_API_KEY: ${OPENAI_API_KEY}` の行の行頭の `# ` を消します。この行は2か所にあります。dashboard の行はダッシュボードでの説明用、scheduler の行は[毎朝の助言](scheduling.md#毎朝の助言)用です。使う方だけ消しても構いません。`compose.yaml` にはキーそのものを書かないでください。
    3. 起動後、「設定」で API キーの取得方法に「環境変数名」を選び、`OPENAI_API_KEY` と入力して保存します。
+
+   毎朝の助言を追加する前の `compose.yaml` を使っている場合、scheduler にはこの行がありません。scheduler の `environment: *environment` の1行を、次の3行に置き換えます（先頭はそれぞれ半角スペース4つ、6つ、6つ）。その後、プロジェクトを「停止」してから「構築」します。
+
+   ```yaml
+       environment:
+         <<: *environment
+         OPENAI_API_KEY: ${OPENAI_API_KEY}
+   ```
 
 9. **起動します。** Container Manager の「プロジェクト」→「作成」を選び、名前を付けて、パスに `/docker/pha` を指定します。既存の `compose.yaml` を使う選択肢を選んで進めると、GitHub からイメージが取得され、起動します。初回の取得には数分かかります。
 
