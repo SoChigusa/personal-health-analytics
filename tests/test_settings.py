@@ -155,3 +155,15 @@ def test_mail_login_shows_next_to_button(paths, monkeypatch):
     assert len(waits) == 1  # shown once, in the mail section
     waits[0].click().run()
     assert seen["wait"] == auth.MAIL_SCOPES
+
+
+def test_stale_warning_in_sidebar(paths, monkeypatch):
+    from datetime import UTC, datetime
+    from pha import daily
+
+    testing = pytest.importorskip("streamlit.testing.v1")
+    monkeypatch.setattr(schedule, "execute", lambda args: (0, "未登録", ""))
+    monkeypatch.setattr(daily, "stale", lambda p, now: datetime(2026, 1, 2, 6, tzinfo=UTC))
+    at = testing.AppTest.from_file(str(dashboard.APP), default_timeout=20).run()
+    assert not at.exception
+    assert any("届いていません" in w.value for w in at.sidebar.warning)

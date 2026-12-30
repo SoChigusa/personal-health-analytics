@@ -258,6 +258,39 @@ def deliver(paths, summary, weekly, cfg):
     return "success"
 
 
+DEVICE_DAYS = 7  # Detailed data a Fitbit device keeps before overwriting the oldest.
+
+
+def stale_alert(paths, cfg, last, now, zone):
+    """Ask the user to sync the phone app before the device overwrites unsent data."""
+    hours = (now - last).total_seconds() / 3600
+    when = last.astimezone(zone)
+    loss = (when + timedelta(days=DEVICE_DAYS)).date()
+    head = (f"機器のデータが {when:%m/%d %H:%M}（現地）から届いていません（{fmt_hours(hours)}）。"
+            "スマホで Google Health アプリを開いて同期してください。")
+    lines = [
+        head,
+        f"機器は詳しいデータをおよそ{DEVICE_DAYS}日分しか保存できず、それを過ぎると古い順に上書きします。"
+        f"このままだと {loss:%m/%d} ごろから、まだ送られていないデータが消え始めます（目安）。",
+        "iPhone では「設定」→「一般」→「App のバックグラウンド更新」で、アプリがオンになっているか確認してください。",
+        "機器を外していた・充電していた場合は、この知らせは無視して構いません。",
+    ]
+    plain = "\n\n".join(lines)
+    html = "".join(f"<p>{escape(line)}</p>" for line in lines)
+    link = dashboard_link(paths, cfg)
+    if link:
+        plain += "\n\nダッシュボード " + link
+        html += f'<p><a href="{escape(link)}">ダッシュボードを開く</a></p>'
+    send(paths, (f"［要対応］スマホの同期が止まっています（最終 {when:%m/%d %H:%M}）", plain, html),
+         cfg.get("account", ""))
+    return "success"
+
+
+def fmt_hours(hours):
+    days, rest = divmod(int(hours), 24)
+    return f"{days}日{rest}時間" if days else f"{rest}時間"
+
+
 def send_test(paths):
     cfg = settings(paths) if paths else DEFAULT
     plain = "テストメールです。"

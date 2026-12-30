@@ -100,3 +100,19 @@ def test_summary_on_top_and_stale_notice(monkeypatch):
     assert "データが届いていません" in first
     assert "要約の行" not in plain and "本文の表" in plain.split("――― 詳しいデータ ―――")[1]
     assert html.index("朝のまとめ") < html.index("詳しいデータ") < html.index("本文の表")
+
+
+def test_stale_alert(monkeypatch):
+    from datetime import UTC, datetime
+    from zoneinfo import ZoneInfo
+
+    sent = Mock()
+    monkeypatch.setattr(mail, "send", sent)
+    monkeypatch.setattr(mail, "dashboard_link", lambda p, c: "http://example.invalid/?key=x")
+    last = datetime(2026, 1, 2, 23, 30, tzinfo=UTC)
+    mail.stale_alert(None, dict(mail.DEFAULT, enabled=True), last,
+                     datetime(2026, 1, 5, 12, tzinfo=UTC), ZoneInfo("America/New_York"))
+    subject, plain, html = sent.call_args.args[1]
+    assert subject == "［要対応］スマホの同期が止まっています（最終 01/02 18:30）"
+    assert "2日12時間" in plain and "01/09 ごろから" in plain
+    assert "ダッシュボードを開く" in html
