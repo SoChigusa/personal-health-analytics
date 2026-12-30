@@ -53,6 +53,7 @@ pha schedule status
 4. 生活習慣の提案を更新します。
 5. 条件に応じてデスクトップに通知します。
 6. メールを有効にしている場合は、本人宛てに送信します。
+7. 保存済みの API 応答を圧縮し、初回の同期より前の履歴を数分ぶんさかのぼって取り込みます。詳しくは[過去の履歴の取り込み](../README.md#過去の履歴の取り込み)を参照してください。この段階が途中で止まっても、毎朝の処理の失敗とはせず、次回の実行で続きから再開します。
 
 大規模言語モデルによる説明を設定済みでも、定期実行を含め `pha daily` は大規模言語モデルにデータを一切送信しません。
 
@@ -148,6 +149,7 @@ macOS ではログイン時に起動し、終了すると自動的に再起動�
 | 日次レポート | `output/reports/daily-YYYY-MM-DD.html`、`output/reports/daily-YYYY-MM-DD.md` |
 | 週次レポート | `output/reports/weekly-YYYY-MM-DD.html`、`output/reports/weekly-YYYY-MM-DD.md` |
 | 最新の実行時刻（協定世界時）、各段階の結果、最後に通知した起床日など | `data/state/daily.json` |
+| 過去の履歴の取り込みの進み具合 | `data/state/backfill.json` |
 | 実行日ごとのログ | `data/logs/daily-YYYYMMDD.log` |
 | macOS の定期実行の標準出力とエラー出力 | `data/logs/launchd.out`、`data/logs/launchd.err` |
 

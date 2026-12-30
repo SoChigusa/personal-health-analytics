@@ -5,6 +5,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from pha.rawfile import read_page
 from pha import ingest, sync
 from pha.config import get_paths
 
@@ -66,8 +67,9 @@ def test_overlap_replay_and_migration(setup_sync, capsys):
     assert "削除 1件" in capsys.readouterr().out
     with closing(ingest.connect(paths)) as db:
         def snapshot():
-            return [db.execute(f"SELECT value,point_key,fetch_id FROM {table}").fetchall()
-                    for table in ("samples", "daily")]
+            return [db.execute("SELECT value,point_key,f.fetch_id FROM samples JOIN fetches f "
+                               "ON f.id=fetch_no").fetchall(),
+                    db.execute("SELECT value,point_key,fetch_id FROM daily").fetchall()]
 
         expected = snapshot()
         assert [[r[0] for r in rows] for rows in expected] == [[75], [65]]
@@ -79,7 +81,7 @@ def test_overlap_replay_and_migration(setup_sync, capsys):
         assert run("ingest") == 0
         assert "スキーマが変わったため再構築します" in capsys.readouterr().out
         assert snapshot() == expected
-        assert db.execute("SELECT value FROM meta").fetchone() == ("3",)
+        assert db.execute("SELECT value FROM meta").fetchone() == (str(ingest.SCHEMA_VERSION),)
 
 
 def test_failure_and_status(setup_sync, capsys):
@@ -188,7 +190,7 @@ def test_rollup(setup_sync, monkeypatch, capsys):
     assert run(*args) == 0
     manifest, = (paths.raw_dir / "_rollup").glob("steps/*/manifest.json")
     assert json.loads(manifest.read_text())["request_bodies"] == [post.call_args.kwargs["json"]]
-    assert json.loads(manifest.with_name("page-0001.json").read_text()) == body
+    assert read_page(manifest.parent, "page-0001.json.gz") == body
     assert run(*args, "--no-rollup") == 0
     post.assert_called_once()
     post.side_effect = RuntimeError()

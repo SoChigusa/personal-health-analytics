@@ -1,3 +1,4 @@
+import gzip
 import json
 import os
 import re
@@ -10,6 +11,7 @@ from .api import ApiError, HealthClient
 from .auth import AuthError
 from . import resources
 from .config import Paths, get_paths
+from .rawfile import read_page
 
 DEFAULT_TYPES = [
     "heart-rate", "daily-resting-heart-rate", "heart-rate-variability",
@@ -61,9 +63,46 @@ def build_time_filter(type_info: dict, start: datetime, end: datetime, tz) -> st
 
 def _save(path, body):
     temp = path.with_suffix(".tmp")
-    with temp.open("w", encoding="utf-8") as stream:
+    opener = gzip.open if path.suffix == ".gz" else open
+    with opener(temp, "wt", encoding="utf-8") as stream:
         json.dump(body, stream, ensure_ascii=False)
     temp.replace(path)
+
+
+def compress_archives(paths, *, limit=None):
+    """Compress saved API responses in place. The content stays byte-for-byte recoverable.
+
+    Returns the number of pages compressed. Safe to stop at any point: a page is
+    written compressed, the manifest is updated, and only then is the original removed.
+    """
+    done = 0
+    for manifest_path in sorted(paths.raw_dir.glob("*/*/manifest.json")):
+        try:
+            manifest = json.loads(manifest_path.read_text("utf-8"))
+        except (OSError, ValueError):
+            continue
+        directory, changed = manifest_path.parent, False
+        for page in manifest.get("pages", []):
+            name = page.get("file", "")
+            source = directory / name
+            if not name.endswith(".json") or not source.exists():
+                continue
+            target = directory / (name + ".gz")
+            temp = target.with_suffix(".tmp")
+            with source.open("rb") as raw, gzip.open(temp, "wb") as packed:
+                while chunk := raw.read(1 << 20):
+                    packed.write(chunk)
+            temp.replace(target)
+            page["file"] = target.name
+            changed = True
+            done += 1
+        if changed:
+            _save(manifest_path, manifest)
+            for page in manifest["pages"]:
+                (directory / page["file"].removesuffix(".gz")).unlink(missing_ok=True)
+        if limit is not None and done >= limit:
+            break
+    return done
 
 
 def _error(exc):
@@ -83,7 +122,7 @@ def _archive(directory, manifest, pages, key):
                     pages=[], status="failed", error=None)
     try:
         for index, page in enumerate(pages, 1):
-            filename = f"page-{index:04d}.json"
+            filename = f"page-{index:04d}.json.gz"
             _save(dest / filename, page.body)
             manifest["pages"].append(dict(
                 file=filename, request_url=page.request_url,
@@ -188,8 +227,8 @@ def register(subparsers, token_provider_factory):
         try:
             dest = _archive(paths.raw_dir / "_meta", {"data_type": "pairedDevices"},
                             client.list_paired_devices_pages(), "pairedDevices")
-            for path in sorted(dest.glob("page-*.json")):
-                print(path.read_text("utf-8"))
+            for page in json.loads((dest / "manifest.json").read_text("utf-8"))["pages"]:
+                print(json.dumps(read_page(dest, page["file"]), ensure_ascii=False))
         except Exception as exc:
             print(f"機器一覧の取得失敗 {_error(exc)}")
             return 1

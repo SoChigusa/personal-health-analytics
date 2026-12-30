@@ -80,7 +80,7 @@ def test_rebuild_and_split(paths, db, monkeypatch, capsys):
     db.execute("DELETE FROM sleep_metadata")
     db.execute("INSERT INTO api_daily_rollups VALUES ('a','b','c',1,'d','e')")
     ingest.ingest_all(paths, db)
-    assert db.execute("SELECT value FROM meta").fetchone() == ("3",)
+    assert db.execute("SELECT value FROM meta").fetchone() == (str(ingest.SCHEMA_VERSION),)
     assert not db.execute("SELECT * FROM api_daily_rollups").fetchall()
     assert db.execute(
         "SELECT main_sleep,nap,processed,manually_edited FROM sleep_metadata"

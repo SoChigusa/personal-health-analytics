@@ -36,9 +36,10 @@ CHUNK_ROWS = 20000
 
 
 def _load(db, table, data_type, start, end):
-    # The original API record (source_json) stays in the database; charts never need it,
-    # and loading it for every point multiplies memory use.
-    columns = [row[1] for row in db.execute(f"PRAGMA table_info({table})") if row[1] != "source_json"]
+    # The data source and fetch bookkeeping stay in the database; charts never need them,
+    # and loading them for every point multiplies memory use.
+    skip = {"source_json", "source_id", "fetch_no"}
+    columns = [row[1] for row in db.execute(f"PRAGMA table_info({table})") if row[1] not in skip]
     query = f"SELECT {', '.join(columns)} FROM {table}"
     params = []
     if table == "sleep_stages":

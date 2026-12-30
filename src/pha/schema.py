@@ -13,7 +13,37 @@ Re-ingesting the same raw files must be idempotent (INSERT OR REPLACE on the
 primary keys below).
 """
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
+
+# The two largest tables (one row per heart-rate sample or step interval) refer to
+# the data source and the raw fetch by number instead of repeating the text in every
+# row; see `sources` and `fetches`. Version 4 introduced this; version 3 stored the text.
+SAMPLES = """CREATE TABLE IF NOT EXISTS {name} (
+    data_type   TEXT NOT NULL,
+    point_key   TEXT NOT NULL,
+    field       TEXT NOT NULL,   -- e.g. beatsPerMinute, rootMeanSquareOfSuccessiveDifferencesMilliseconds
+    time_utc    TEXT NOT NULL,
+    utc_offset  TEXT,
+    value       REAL NOT NULL,
+    unit        TEXT,            -- e.g. bpm, ms, %, breaths/min
+    source_id   INTEGER,         -- sources.id: DataPoint.dataSource as JSON, verbatim
+    fetch_no    INTEGER NOT NULL, -- fetches.id: the raw fetch directory
+    PRIMARY KEY (data_type, point_key, field)
+)"""
+INTERVALS = """CREATE TABLE IF NOT EXISTS {name} (
+    data_type    TEXT NOT NULL,
+    point_key    TEXT NOT NULL,
+    field        TEXT NOT NULL,  -- e.g. count, millimeters, kcal
+    start_utc    TEXT NOT NULL,
+    end_utc      TEXT NOT NULL,
+    start_offset TEXT,
+    end_offset   TEXT,
+    value        REAL NOT NULL,
+    unit         TEXT,
+    source_id    INTEGER,
+    fetch_no     INTEGER NOT NULL,
+    PRIMARY KEY (data_type, point_key, field)
+)"""
 
 DDL = """
 CREATE TABLE IF NOT EXISTS suggestions (
@@ -86,37 +116,16 @@ CREATE TABLE IF NOT EXISTS sync_state (
 
 -- Instantaneous measurements (kind = sample): heart-rate, heart-rate-variability,
 -- oxygen-saturation, respiratory-rate-sleep-summary.
-CREATE TABLE IF NOT EXISTS samples (
-    data_type   TEXT NOT NULL,
-    point_key   TEXT NOT NULL,
-    field       TEXT NOT NULL,   -- e.g. beatsPerMinute, rootMeanSquareOfSuccessiveDifferencesMilliseconds
-    time_utc    TEXT NOT NULL,
-    utc_offset  TEXT,
-    value       REAL NOT NULL,
-    unit        TEXT,            -- e.g. bpm, ms, %, breaths/min
-    source_json TEXT,            -- DataPoint.dataSource as JSON, verbatim
-    fetch_id    TEXT NOT NULL,
-    PRIMARY KEY (data_type, point_key, field)
-);
+""" + SAMPLES.format(name="samples") + """;
 
 CREATE INDEX IF NOT EXISTS samples_type_time ON samples(data_type, time_utc, utc_offset);
 
 -- Values over an observation interval (kind = interval): steps, distance,
 -- active-energy-burned.
-CREATE TABLE IF NOT EXISTS intervals (
-    data_type    TEXT NOT NULL,
-    point_key    TEXT NOT NULL,
-    field        TEXT NOT NULL,  -- e.g. count, millimeters, kcal
-    start_utc    TEXT NOT NULL,
-    end_utc      TEXT NOT NULL,
-    start_offset TEXT,
-    end_offset   TEXT,
-    value        REAL NOT NULL,
-    unit         TEXT,
-    source_json  TEXT,
-    fetch_id     TEXT NOT NULL,
-    PRIMARY KEY (data_type, point_key, field)
-);
+""" + INTERVALS.format(name="intervals") + """;
+
+CREATE TABLE IF NOT EXISTS sources (id INTEGER PRIMARY KEY, json TEXT NOT NULL UNIQUE);
+CREATE TABLE IF NOT EXISTS fetches (id INTEGER PRIMARY KEY, fetch_id TEXT NOT NULL UNIQUE);
 
 -- Per-day values (kind = daily): daily-resting-heart-rate,
 -- daily-heart-rate-variability, daily-oxygen-saturation,

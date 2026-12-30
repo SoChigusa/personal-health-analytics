@@ -306,11 +306,44 @@ def transfer(paths):
             st.error("読み込みに失敗しました。CSV の形式と内容を確認してください。")
 
 
+def _size(path):
+    if path.is_file():
+        return path.stat().st_size
+    return sum(p.stat().st_size for p in path.rglob("*") if p.is_file()) if path.is_dir() else 0
+
+
+def _mb(size):
+    return f"{size / 1e9:.1f}GB" if size >= 1e9 else f"{size / 1e6:.0f}MB"
+
+
+def storage(paths):
+    from pha import backfill, daily, fetch
+
+    st.subheader("データの保存")
+    state = backfill.load(paths)
+    st.text(f"過去の履歴の取り込み　{backfill.summary(state)}\n"
+            f"データベース　{_mb(_size(paths.db_dir / DB_FILENAME))}　"
+            f"取得した原本（圧縮して保存）　{_mb(_size(paths.raw_dir))}")
+    st.caption("初回の同期より前の履歴は、毎朝の処理のあとに数分ずつさかのぼって取り込みます。"
+               "90日続けて記録が見つからなければ、その種類は完了とします。"
+               "データは削除せずに貯め続けます。")
+    if backfill.pending(state) and st.button("過去の履歴を今すぐ数分ぶん取り込む"):
+        from pha.operation import Busy, exclusive
+        try:
+            with st.spinner("過去の履歴を取り込み中…（最長5分）"), exclusive(paths):
+                client = fetch.HealthClient(lambda: auth.get_access_token(paths))
+                state, _ = backfill.run(paths, local_zone(), client)
+            daily._prepare_quality(paths)
+            refresh("過去の履歴の取り込み　" + backfill.summary(state))
+        except Busy:
+            st.warning("同期または毎朝の処理を実行中です。終わってからもう一度押してください。")
+
+
 def render(paths, available=True):
     if message := st.session_state.pop("notice", None):
         st.text(message)
-    for section in [account, ai, email_settings, routine, transfer]:
-        if not available and section in (ai, routine):
+    for section in [account, ai, email_settings, routine, storage, transfer]:
+        if not available and section in (ai, routine, storage):
             continue
         try:
             section(paths)

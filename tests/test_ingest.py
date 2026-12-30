@@ -1,5 +1,6 @@
 import argparse
 import json
+import sqlite3
 import shutil
 from contextlib import closing
 from pathlib import Path
@@ -39,9 +40,10 @@ def test_measurements(paths, db):
     counts = ingest.ingest_all(paths, db)
     assert counts == {**dict.fromkeys(DEFAULT_TYPES, 1), "heart-rate": 2, "skipped": 0}
     assert db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone() == (str(SCHEMA_VERSION),)
-    rows = db.execute("SELECT time_utc,utc_offset,value,unit,source_json,length(point_key) "
-                      "FROM samples WHERE data_type='heart-rate' ORDER BY time_utc").fetchall()
-    assert rows[0] == ("2025-12-31T23:59:59.123Z", None, 61, "bpm", None, 64)
+    rows = db.execute("SELECT time_utc,utc_offset,value,unit,s.json,length(point_key) "
+                      "FROM samples LEFT JOIN sources s ON s.id=source_id "
+                      "WHERE data_type='heart-rate' ORDER BY time_utc").fetchall()
+    assert rows[0] == ("2025-12-31T23:59:59.123Z", None, 61, "bpm", None, 24)
     assert rows[1][:4] == ("2026-01-01T00:00:00Z", "32400s", 65, "bpm")
     assert json.loads(rows[1][4])["device"]["displayName"] == "Synthetic"
     fields = dict(db.execute("SELECT field,unit FROM samples"))
@@ -92,7 +94,7 @@ def test_skips(paths, db):
     with pytest.warns(UserWarning, match="unknown") as caught:
         assert ingest.ingest_all(paths, db)["skipped"] == 3
     assert len(caught) == 1
-    assert db.execute("SELECT value FROM samples WHERE fetch_id='later'").fetchall() == [(3,)]
+    assert db.execute("SELECT value FROM samples JOIN fetches f ON f.id=fetch_no WHERE f.fetch_id='later'").fetchall() == [(3,)]
     assert db.execute("SELECT n_points FROM ingested_fetches WHERE fetch_id='later'").fetchall() == [(1,)]
 
 
@@ -125,3 +127,38 @@ def test_name_with_empty_id_is_not_used_as_key():
     assert _point_name({"name": "users/1/dataTypes/x/dataPoints/"}) is None
     assert _point_name({"name": "users/1/dataTypes/x/dataPoints/abc"}) == "users/1/dataTypes/x/dataPoints/abc"
     assert _point_name({}) is None
+
+
+def test_migrate_from_version_3(tmp_path):
+    """Version 3 stored the source and fetch text in every row; the conversion keeps every value."""
+    paths = Paths(tmp_path, tmp_path / "output")
+    paths.db_dir.mkdir(parents=True)
+    hashed = "ab" * 32
+    with closing(sqlite3.connect(paths.db_dir / "health.sqlite3")) as old:
+        old.executescript("""
+            CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            INSERT INTO meta VALUES ('schema_version', '3');
+            CREATE TABLE samples (data_type TEXT NOT NULL, point_key TEXT NOT NULL, field TEXT NOT NULL,
+                time_utc TEXT NOT NULL, utc_offset TEXT, value REAL NOT NULL, unit TEXT,
+                source_json TEXT, fetch_id TEXT NOT NULL, PRIMARY KEY (data_type, point_key, field));
+            CREATE TABLE intervals (data_type TEXT NOT NULL, point_key TEXT NOT NULL, field TEXT NOT NULL,
+                start_utc TEXT NOT NULL, end_utc TEXT NOT NULL, start_offset TEXT, end_offset TEXT,
+                value REAL NOT NULL, unit TEXT, source_json TEXT, fetch_id TEXT NOT NULL,
+                PRIMARY KEY (data_type, point_key, field));
+        """)
+        old.executemany("INSERT INTO samples VALUES (?,?,?,?,?,?,?,?,?)", [
+            ("heart-rate", hashed, "beatsPerMinute", "2026-01-01T00:00:00Z", "0s", 60, "bpm", '{"a": 1}', "f1"),
+            ("heart-rate", "named", "beatsPerMinute", "2026-01-01T00:01:00Z", None, 61, "bpm", None, "f2"),
+        ])
+        old.execute("INSERT INTO intervals VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                    ("steps", hashed, "count", "2026-01-01T00:00:00Z", "2026-01-01T00:01:00Z",
+                     None, None, 12, None, '{"a": 1}', "f1"))
+        old.commit()
+    with closing(ingest.connect(paths)) as conn:
+        ingest.ingest_all(paths, conn)
+        assert conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone() == (str(SCHEMA_VERSION),)
+        rows = conn.execute("""SELECT point_key, value, s.json, f.fetch_id FROM samples
+            LEFT JOIN sources s ON s.id=source_id JOIN fetches f ON f.id=fetch_no ORDER BY value""").fetchall()
+        assert rows == [(hashed[:24], 60, '{"a": 1}', "f1"), ("named", 61, None, "f2")]
+        assert conn.execute("SELECT point_key, value, source_id FROM intervals").fetchall() == [(hashed[:24], 12, 1)]
+        assert "source_json" not in {row[1] for row in conn.execute("PRAGMA table_info(samples)")}

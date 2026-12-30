@@ -5,15 +5,16 @@ from datetime import UTC, date, datetime, timedelta
 import json
 import os
 
-from . import anomaly, auth, fetch, ingest, mail, notify, record_page, report, resources, suggest, sync
+from . import anomaly, auth, backfill, fetch, ingest, mail, notify, record_page, report, resources, suggest, sync
 from .config import READONLY, get_paths, in_container, storage_writable
 
 LOGIN = "再ログインが必要です：ダッシュボードの「設定」でサインインしてください（端末では pha auth login）"
 LABELS = dict(sync="差分同期", daily="日次レポート", weekly="週次レポート",
-              suggest="提案の更新", notify="通知", mail="メール")
+              suggest="提案の更新", notify="通知", mail="メール", history="過去の履歴の取り込み")
 STATUS = dict(success="成功", failed="失敗", skipped="省略", auth_error=LOGIN,
               sent="成功", unavailable="利用不可（通知の手段が見つかりません）",
-              disabled="無効", readonly="失敗：" + READONLY,
+              disabled="無効", readonly="失敗：" + READONLY, done="完了",
+              paused="中断（次回の実行で続けます）",
               waiting="待機（今朝の睡眠データがまだ届いていません。届きしだい送ります）",
               waking="待機（起きたことの確認待ち。睡眠の終了後の歩数が増えしだい送ります）")
 AWAKE_STEPS, AWAKE_MINUTES = 400, 45
@@ -63,6 +64,27 @@ def _sync(paths, zone, progress=None):
     if code == 2 or any(errors):
         return "auth_error"
     return "failed" if code or errors else "success"
+
+
+def _history(paths, zone, synced):
+    """Import a little older history after the morning's work, never before the mail."""
+    try:  # Saved API responses are kept compressed; the first run converts the old ones.
+        fetch.compress_archives(paths)
+    except OSError:
+        pass
+    state = backfill.load(paths)
+    if state and not backfill.pending(state):
+        return "done", backfill.summary(state)
+    if synced != "success":
+        return "skipped", ""
+    client = fetch.HealthClient(lambda: auth.get_access_token(paths))
+    state, _ = backfill.run(paths, zone, client)
+    failed = any(entry.get("error") for entry in state.values())
+    if not backfill.pending(state):
+        _prepare_quality(paths)
+    # A pause here never fails the morning run: the next run continues where this one stopped.
+    return ("paused" if failed else "done" if not backfill.pending(state) else "success",
+            backfill.summary(state))
 
 
 def _prepare_quality(paths):
@@ -130,6 +152,7 @@ def _execute(args, paths):
     today = now.astimezone(zone).date()
     weekly = args.weekly == "always" or (args.weekly == "auto" and today.weekday() == 0)
     enabled = dict(sync=not args.no_sync, daily=True, weekly=weekly, suggest=True,
+                   history=not args.no_sync,
                    notify=not in_container() and not args.no_notify and os.getenv("PHA_NOTIFY") != "0")
     try:
         cfg = mail.settings(paths)
@@ -206,6 +229,8 @@ def _execute(args, paths):
                             state["last_mailed_date"] = summary["date"]
                             if summary["date"] >= today.isoformat():
                                 state["waiting_date"] = None
+                elif key == "history":
+                    status, detail = _history(paths, zone, results["sync"])
                 elif key == "suggest":
                     with closing(ingest.connect(paths)) as conn:
                         count = len(suggest.generate(conn))

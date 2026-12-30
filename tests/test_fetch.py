@@ -1,3 +1,4 @@
+import gzip
 import argparse
 import json
 from datetime import datetime, timedelta
@@ -9,7 +10,8 @@ import requests
 
 from pha.api import ApiError, HealthClient
 from pha.config import Paths
-from pha.fetch import build_time_filter, fetch_range, register
+from pha.rawfile import read_page
+from pha.fetch import compress_archives, build_time_filter, fetch_range, register
 
 ZONE = ZoneInfo("America/New_York")
 START = datetime(2026, 3, 8, tzinfo=ZONE)
@@ -46,8 +48,8 @@ def test_archive(tmp_path, failed):
         dest, = (paths.raw_dir / "heart-rate").iterdir()
     else:
         dest = fetch_range(client, paths, "heart-rate", START, END, ZONE)
-        assert json.loads((dest / "page-0002.json").read_text()) == {}
-    assert json.loads((dest / "page-0001.json").read_text()) == body
+        assert read_page(dest, "page-0002.json.gz") == {}
+    assert read_page(dest, "page-0001.json.gz") == body
     raw = (dest / "manifest.json").read_text()
     assert "secret" not in raw
     record = json.loads(raw)
@@ -71,7 +73,7 @@ def test_commands(tmp_path, monkeypatch, capsys):
     args = parser.parse_args(["devices"])
     assert args.handler(args) == 0
     assert "synthetic" in capsys.readouterr().out
-    assert len(list((tmp_path / "raw/_meta").glob("*/page-*.json"))) == 2
+    assert len(list((tmp_path / "raw/_meta").glob("*/page-*.json.gz"))) == 2
 
 
 def test_chunk_boundaries(tmp_path):
@@ -83,7 +85,7 @@ def test_chunk_boundaries(tmp_path):
     assert first.endswith('< "2026-03-09T05:00:00Z"')
     assert '>= "2026-03-09T05:00:00Z"' in second
     assert second.endswith('< "2026-03-10T04:00:00Z"')
-    assert len(list(dest.glob("page-*.json"))) == 2
+    assert len(list(dest.glob("page-*.json.gz"))) == 2
 
 
 def test_interval_types_are_fetched_one_day_per_request(tmp_path):
@@ -114,3 +116,20 @@ def test_interval_types_are_fetched_one_day_per_request(tmp_path):
     fetch.fetch_range(client, paths, "daily-resting-heart-rate", datetime(2026, 12, 6, tzinfo=zone),
                       datetime(2026, 12, 9, tzinfo=zone), zone)
     assert len(client.filters) == 1
+
+
+def test_compress_archives(tmp_path):
+    paths = Paths(tmp_path, tmp_path)
+    dest = paths.raw_dir / "heart-rate" / "old"
+    dest.mkdir(parents=True)
+    body = {"dataPoints": [{"name": "合成"}]}
+    (dest / "page-0001.json").write_text(json.dumps(body, ensure_ascii=False), "utf-8")
+    original = (dest / "page-0001.json").read_bytes()
+    manifest = {"status": "complete", "pages": [{"file": "page-0001.json", "n_points": 1}]}
+    (dest / "manifest.json").write_text(json.dumps(manifest))
+    assert compress_archives(paths) == 1
+    assert not (dest / "page-0001.json").exists()
+    assert json.loads((dest / "manifest.json").read_text())["pages"][0]["file"] == "page-0001.json.gz"
+    assert gzip.decompress((dest / "page-0001.json.gz").read_bytes()) == original
+    assert read_page(dest, "page-0001.json") == body  # An old manifest still finds the page.
+    assert compress_archives(paths) == 0

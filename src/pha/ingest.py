@@ -10,7 +10,8 @@ from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
 
 from .config import Paths, get_paths
-from .schema import DB_FILENAME, DDL, SCHEMA_VERSION
+from .rawfile import read_page
+from .schema import DB_FILENAME, DDL, INTERVALS, SAMPLES, SCHEMA_VERSION
 
 # Table, DataPoint property, and measured fields with units.
 TYPES = {
@@ -136,7 +137,9 @@ def _convert(kind, point, fetch_id):
     if not key:
         identity = [kind, times[:2 if table == "intervals" else 1], point.get("dataSource")]
         canonical = json.dumps(identity, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-        key = hashlib.sha256(canonical.encode()).hexdigest()
+        # 96 bits are plenty to tell points apart within one type and keep the
+        # identifier short, because it is stored in every row and every index.
+        key = hashlib.sha256(canonical.encode()).hexdigest()[:KEY_LENGTH]
 
     if kind == "sleep":
         meta = obj.get("metadata", {})
@@ -171,6 +174,21 @@ def _convert(kind, point, fetch_id):
     return [(kind, key, *times, label, _json(summary), source, fetch_id)], children
 
 
+KEY_LENGTH = 24
+NUMBERED = ("samples", "intervals")
+
+
+def _number(db, table, column, value, cache):
+    if value is None:
+        return None
+    found = cache.get((table, value))
+    if found is None:
+        db.execute(f"INSERT OR IGNORE INTO {table} ({column}) VALUES (?)", (value,))
+        found = db.execute(f"SELECT id FROM {table} WHERE {column}=?", (value,)).fetchone()[0]
+        cache[(table, value)] = found
+    return found
+
+
 def _manifests(paths):
     for path in paths.raw_dir.glob("*/*/manifest.json"):
         kind = path.parent.parent.name
@@ -203,8 +221,12 @@ def _prune(db, kind, table, manifest, fetch_id):
             start_dt += CIVIL_FILTER_MARGIN
         start = _utc(start_dt.isoformat())[:-1]
         end = _utc(manifest["end"])[:-1]
-    where = f"data_type=? AND {column}>=? AND {column}<? AND fetch_id<>?"
-    params = (kind, start, end, fetch_id)
+    if table in NUMBERED:
+        where = f"data_type=? AND {column}>=? AND {column}<? AND fetch_no<>?"
+        params = (kind, start, end, _number(db, "fetches", "fetch_id", fetch_id, {}))
+    else:
+        where = f"data_type=? AND {column}>=? AND {column}<? AND fetch_id<>?"
+        params = (kind, start, end, fetch_id)
     if kind == "sleep":
         for child in SLEEP_TABLES:
             db.execute(f"""DELETE FROM {child} WHERE point_key IN
@@ -224,8 +246,9 @@ def _import_fetch(db, kind, directory, manifest):
     table = TYPES[kind][0]
     fetch_id = directory.name
     count = skipped = 0
+    cache = {}
     for page in manifest["pages"]:
-        body = json.loads((directory / page["file"]).read_text("utf-8"))
+        body = read_page(directory, page["file"])
         for point in body.get("dataPoints", []):
             try:
                 rows, children = _convert(kind, point, fetch_id)
@@ -234,6 +257,9 @@ def _import_fetch(db, kind, directory, manifest):
                 continue
             # A point may have lost fields or stages since a previous fetch.
             key = rows[0][1]
+            if table in NUMBERED:
+                rows = [(*row[:-2], _number(db, "sources", "json", row[-2], cache),
+                         _number(db, "fetches", "fetch_id", row[-1], cache)) for row in rows]
             if len(TYPES[kind][2]) > 1:
                 db.execute(f"DELETE FROM {table} WHERE data_type=? AND point_key=?", (kind, key))
             placeholders = ",".join("?" for _ in rows[0])
@@ -265,7 +291,7 @@ def ingest_rollup(db, dest, manifest):
     db.execute("DELETE FROM api_daily_rollups WHERE data_type=? AND date>=? AND date<?",
                (name, manifest["start"], manifest["end"]))
     for page in manifest["pages"]:
-        body = json.loads((dest / page["file"]).read_text("utf-8"))
+        body = read_page(dest, page["file"])
         for point in body.get("rollupDataPoints", []):
             value = point.get(prop, {}).get(field)
             if value is None:
@@ -275,17 +301,55 @@ def ingest_rollup(db, dest, manifest):
                        (name, day.isoformat(), field, float(value), dest.name, page["fetched_at_utc"]))
 
 
+def _short(column):
+    return (f"CASE WHEN length({column})=64 AND {column} NOT GLOB '*[^0-9a-f]*' "
+            f"THEN substr({column}, 1, {KEY_LENGTH}) ELSE {column} END")
+
+
+def _migrate_from_3(conn):
+    """Shrink the database in place: number repeated text and shorten hashed keys.
+
+    Faster than a rebuild from the raw archives and keeps the stored rows as they are.
+    """
+    print("データベースを軽量な形式に変換します（数分かかることがあります）")
+    conn.executescript(DDL)  # Adds the lookup tables.
+    with conn:
+        for table, ddl, times in (("samples", SAMPLES, "time_utc, utc_offset"),
+                                  ("intervals", INTERVALS, "start_utc, end_utc, start_offset, end_offset")):
+            conn.execute("INSERT OR IGNORE INTO sources (json) SELECT DISTINCT source_json FROM "
+                         f"{table} WHERE source_json IS NOT NULL")
+            conn.execute(f"INSERT OR IGNORE INTO fetches (fetch_id) SELECT DISTINCT fetch_id FROM {table}")
+            conn.execute(ddl.format(name=f"{table}_new"))
+            conn.execute(f"""INSERT OR REPLACE INTO {table}_new
+                SELECT t.data_type, {_short("t.point_key")}, t.field, {times}, t.value, t.unit,
+                       s.id, f.id
+                FROM {table} t LEFT JOIN sources s ON s.json = t.source_json
+                JOIN fetches f ON f.fetch_id = t.fetch_id""")
+            conn.execute(f"DROP TABLE {table}")
+            conn.execute(f"ALTER TABLE {table}_new RENAME TO {table}")
+        for table in ("daily", "sessions", *SLEEP_TABLES):
+            conn.execute(f"UPDATE OR REPLACE {table} SET point_key = {_short('point_key')}")
+        for statement in DDL.split(";"):
+            if "CREATE INDEX" in statement:
+                conn.execute(statement)
+        conn.execute("UPDATE meta SET value=? WHERE key='schema_version'", (str(SCHEMA_VERSION),))
+    conn.execute("VACUUM")
+
+
 def ingest_all(paths: Paths, conn=None, *, force=False) -> dict:
     """Return accepted DataPoint counts by type and a total under 'skipped'."""
     if conn is None:
         with closing(connect(paths)) as db:
             return ingest_all(paths, db, force=force)
     version = conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0]
-    if int(version) < SCHEMA_VERSION:
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(samples)")}
+    if version == "3" and "source_json" in columns:
+        _migrate_from_3(conn)
+    elif int(version) < SCHEMA_VERSION:
         print("スキーマが変わったため再構築します")
         with conn:
             for table in ("samples", "intervals", "daily", "sessions", *SLEEP_TABLES,
-                          "api_daily_rollups",
+                          "api_daily_rollups", "sources", "fetches",
                           "ingested_fetches", "meta"):
                 # sync_state is kept: it records what was fetched from the API
                 # and cannot be rebuilt from the raw archives.
