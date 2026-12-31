@@ -148,6 +148,15 @@ def path(paths, day):
     return paths.output_dir / "reports" / f"advice-{day}.md"
 
 
+def latest(paths):
+    """The newest saved advice as (wake date, text), or None."""
+    days = sorted(p.stem.removeprefix("advice-") for p in path(paths, "x").parent.glob("advice-*.md"))
+    for day in reversed(days):
+        if (text := load(paths, day)) is not None:
+            return day, text
+    return None
+
+
 def load(paths, day):
     try:
         return path(paths, day).read_text("utf-8").strip()
