@@ -617,6 +617,10 @@ def reports(key, latest):
         summary = report_data(key, kind, day)
         markdown = report.render_markdown(summary, kind)
         st.markdown(markdown)
+        if kind == "daily" and summary.get("date"):
+            from pha import advice
+            if (text := advice.load(paths, summary["date"])) is not None:
+                advice_box(summary["date"], text)
         if st.button("HTML で保存"):
             path = paths.output_dir / "reports" / f"{kind}-{day}.html"
             try:
@@ -725,6 +729,48 @@ def experiments(key):
                     table(pv.event_rows(result))
                 else:
                     st.caption("期間中のイベント記録はありません。")
+
+
+def advice_box(day, text):
+    from pha.mail import ADVICE_NOTE
+
+    with st.container(border=True):
+        st.markdown(f"**今日の助言（AI）**　{day}")
+        st.markdown(text)
+        st.caption(ADVICE_NOTE)
+
+
+def advice_today(key, latest):
+    """Show the newest morning advice, or offer to write this morning's."""
+    from pha import advice
+
+    paths = get_paths()
+    saved = advice.latest(paths)
+    today = datetime.now(local_zone()).date().isoformat()
+    if saved and saved[0] == today:
+        advice_box(*saved)
+        return
+    if not advice.enabled(paths):
+        if saved:
+            advice_box(*saved)
+        st.caption("「設定」の「毎朝の助言」を有効にすると、ここに今日の助言が表示されます。")
+        return
+    if saved:
+        advice_box(*saved)
+        st.caption("今朝の助言はまだありません。毎朝のメールを作るときに自動で作ります。")
+    if st.button("今日の助言を作る"):
+        with st.spinner("助言を作成中…"):
+            try:
+                summary = report_data(key, "daily", latest)
+                if summary.get("date") != today:
+                    st.warning(f"今朝の睡眠データがまだ届いていません（最新は {summary.get('date')}）。"
+                               "スマホで同期してから、もう一度押してください。")
+                    return
+                advice.create(paths, summary)
+            except (ValueError, OSError) as exc:
+                st.error(str(exc) if isinstance(exc, ValueError) else "助言を保存できませんでした。")
+                return
+        st.rerun()
 
 
 def explanation(paths, summary, kind):
@@ -838,6 +884,7 @@ def main():
     )
     if show(a):
       with a:
+        advice_today(key, latest)
         st.subheader("同期状態")
         table(display(sync))
         overview(key, start, end)

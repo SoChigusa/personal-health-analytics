@@ -419,3 +419,34 @@ def test_only_selected_tab_is_computed(app, monkeypatch):
     at.run()
     assert not at.exception
     assert at.tabs[1].get("plotly_chart") and not at.tabs[0].get("plotly_chart")
+
+
+def test_advice_on_overview(app, tmp_path, monkeypatch):
+    from datetime import datetime
+
+    from pha import advice
+    from pha.config import get_paths
+    from pha.resources import local_zone
+
+    at, _ = app
+    monkeypatch.setenv("PHA_OUTPUT_DIR", str(tmp_path / "output"))
+    paths = get_paths()
+    today = datetime.now(local_zone()).date().isoformat()
+    monkeypatch.setattr(advice, "enabled", lambda p: True)
+
+    def create(p, summary):
+        advice.path(p, today).parent.mkdir(parents=True, exist_ok=True)
+        advice.path(p, today).write_text("今日は散歩をしましょう。", "utf-8")
+        return "今日は散歩をしましょう。"
+
+    monkeypatch.setattr(advice, "create", create)
+    at.run()
+    assert not at.exception
+    button = next(b for b in at.button if b.label == "今日の助言を作る")
+    button.click().run()
+    # The demo data ends before today, so nothing is sent and the reason is shown.
+    assert any("今朝の睡眠データがまだ届いていません" in w.value for w in at.warning)
+    create(paths, None)
+    at.run()
+    assert any("今日は散歩をしましょう。" in m.value for m in at.markdown)
+    assert not any(b.label == "今日の助言を作る" for b in at.button)
