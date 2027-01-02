@@ -183,7 +183,11 @@ def _top_plain(head, link, label, advice=None):
     return "\n".join(lines)
 
 
-def content(summary, weekly, cfg, warning, paths=None, today=None, advice=None):
+CORRECTION_NOTE = ("先に送ったレポートは、夜中に起きた時点までの睡眠で作っていました。"
+                   "その後に再び眠った分を含めて計算し直したものです。")
+
+
+def content(summary, weekly, cfg, warning, paths=None, today=None, advice=None, correction=False):
     day = date.fromisoformat(summary["date"])
     if today is None:
         from .resources import local_zone
@@ -234,6 +238,11 @@ def content(summary, weekly, cfg, warning, paths=None, today=None, advice=None):
                  f'border:1px solid #17665d;color:#17665d;text-decoration:none;border-radius:6px">'
                  f'ダッシュボードを開く</a></p>')
         plain += f"\n\nダッシュボードを開く\n{dashboard}"
+    if correction:
+        subject = "【訂正】" + subject
+        html = ('<p style="background:#fff4d6;border-left:4px solid #e0a800;padding:8px;margin:0 0 12px">'
+                f"{escape(CORRECTION_NOTE)}</p>" + html)
+        plain = f"※ {CORRECTION_NOTE}\n\n" + plain
     html = ('<div style="max-width:600px;margin:auto;color:#193743;font:16px/1.6 sans-serif">'
             + html + "</div>")
     return subject, plain, html
@@ -271,14 +280,14 @@ def send(paths, parts, account=None):
         raise MailError("メール送信に失敗しました。")
 
 
-def deliver(paths, summary, weekly, cfg, advice=None):
+def deliver(paths, summary, weekly, cfg, advice=None, correction=False):
     warning = ""
     expiry = identity(paths).get("refresh_expiry")
     if cfg["expiry"] and expiry:
         remaining = datetime.fromisoformat(expiry) - datetime.now(UTC)
         if timedelta() < remaining <= timedelta(days=1):
             warning = "24時間以内に認可が失効します。pha auth login --with-mail で再サインインしてください。"
-    parts = content(summary, weekly, cfg, warning, paths, advice=advice)
+    parts = content(summary, weekly, cfg, warning, paths, advice=advice, correction=correction)
     if not parts:
         return "skipped"
     send(paths, parts, cfg.get("account", ""))

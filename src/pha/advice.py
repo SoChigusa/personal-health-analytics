@@ -164,7 +164,7 @@ def load(paths, day):
         return None
 
 
-def create(paths, summary):
+def create(paths, summary, refresh=False):
     """Write and save the advice for the summary's date, reusing a saved one.
 
     Returns the text, or None when advice is off. Raises ValueError on failure.
@@ -172,7 +172,7 @@ def create(paths, summary):
     if not enabled(paths):
         return None
     day = summary["date"]
-    if (saved := load(paths, day)) is not None:
+    if not refresh and (saved := load(paths, day)) is not None:
         return saved  # Never send twice for the same morning.
     with closing(ingest.connect(paths)) as conn:
         request = messages(conn, summary)
