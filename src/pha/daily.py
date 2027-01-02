@@ -17,8 +17,17 @@ STATUS = dict(success="成功", failed="失敗", skipped="省略", auth_error=LO
               disabled="無効", readonly="失敗：" + READONLY, done="完了",
               paused="中断（次回の実行で続けます）",
               waiting="待機（今朝の睡眠データがまだ届いていません。届きしだい送ります）",
-              waking="待機（起きたことの確認待ち。睡眠の終了後の歩数が増えしだい送ります）")
+              waking="待機（起きたことの確認待ち。睡眠の終了後の歩数が増えしだい送ります）",
+              corrected="成功（再び眠った分を含めた訂正版）")
 AWAKE_STEPS, AWAKE_MINUTES = 400, 45
+CORRECTION_HOURS = 4  # How long after the morning mail a later return to sleep is watched for.
+
+
+def _wake(summary):
+    try:
+        return _parse(summary["sleep"]["waketime_local"])
+    except (KeyError, TypeError, ValueError):
+        return None
 STALE_HOURS = 48
 _parse = datetime.fromisoformat  # Kept apart from the clock, which tests replace.
 
@@ -194,7 +203,8 @@ def _execute(args, paths):
     log = paths.data_dir / "logs" / f"daily-{today:%Y%m%d}.log"
     results = {}
     state = dict(last_run_utc=now.isoformat(), stages=results, last_notified_date=None,
-                 last_mailed_date=None, waiting_date=None, last_stale_alert_date=None)
+                 last_mailed_date=None, waiting_date=None, last_stale_alert_date=None,
+                 mailed_wake=None, watch_until=None, last_corrected_date=None)
     wait = getattr(args, "wait_for_today", False)
     lines = []
     try:
@@ -202,6 +212,8 @@ def _execute(args, paths):
         state["last_mailed_date"] = previous.get("last_mailed_date")
         state["last_notified_date"] = previous.get("last_notified_date")
         state["last_stale_alert_date"] = previous.get("last_stale_alert_date")
+        for name in ("mailed_wake", "watch_until", "last_corrected_date"):
+            state[name] = previous.get(name)
         if previous.get("waiting_date") == today.isoformat():
             state["waiting_date"] = previous["waiting_date"]  # Until today's report is mailed.
     except FileNotFoundError:
@@ -258,6 +270,28 @@ def _execute(args, paths):
                         # report is yesterday's, which was mailed the day before.
                         status = "waiting"
                         state["waiting_date"] = today.isoformat()
+                    elif (wait and summary["date"] == today.isoformat() == state["last_mailed_date"]
+                          and state["last_corrected_date"] != summary["date"]
+                          and state["mailed_wake"] and (wake := _wake(summary))
+                          and wake > _parse(state["mailed_wake"])):
+                        # The mail went out after a night-time trip out of bed, and the rest of
+                        # the night has arrived since. Send the whole night once, marked as a fix.
+                        if not _awake(paths, now):
+                            status = "waking"
+                        else:
+                            tip = None
+                            try:
+                                tip = advice.create(paths, summary, refresh=True)
+                                detail = "助言あり" if tip else ""
+                            except Exception:
+                                detail = "助言の作成に失敗（まとめだけ送りました）"
+                            if mail.deliver(paths, summary, week, cfg, advice=tip,
+                                            correction=True) == "success":
+                                status = "corrected"
+                                state.update(last_corrected_date=summary["date"], watch_until=None,
+                                             mailed_wake=summary["sleep"]["waketime_local"])
+                            else:
+                                status = "skipped"
                     elif summary["date"] <= (state["last_mailed_date"] or ""):
                         status = "skipped"
                     elif wait and not _awake(paths, now):
@@ -275,6 +309,10 @@ def _execute(args, paths):
                             state["last_mailed_date"] = summary["date"]
                             if summary["date"] >= today.isoformat():
                                 state["waiting_date"] = None
+                                hours = float(os.getenv("PHA_CORRECTION_HOURS", CORRECTION_HOURS))
+                                state["mailed_wake"] = (summary.get("sleep") or {}).get("waketime_local")
+                                state["watch_until"] = (now + timedelta(hours=hours)).isoformat() \
+                                    if wait and hours > 0 else None
                 elif key == "history":
                     status, detail = _history(paths, zone, results["sync"])
                 elif key == "suggest":

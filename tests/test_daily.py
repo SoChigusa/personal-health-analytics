@@ -291,3 +291,51 @@ def test_mail_with_advice(setup, monkeypatch, outcome):
     assert deliver.call_args.kwargs["advice"] == ("今日は散歩を。" if outcome == "text" else None)
     log = (paths.data_dir / "logs/daily-20260105.log").read_text()
     assert ("助言あり" if outcome == "text" else "助言の作成に失敗") in log
+
+
+def test_correction_after_back_to_sleep(setup, monkeypatch):
+    from pha import schedule
+
+    paths, _, _ = setup
+    demo.make_demo_db(paths.db_dir / DB_FILENAME, days=15)
+    send = Mock()
+    monkeypatch.setattr(daily.mail, "send", send)
+    monkeypatch.setattr(daily.mail, "settings", lambda p: dict(daily.mail.DEFAULT, enabled=True))
+    create = Mock(return_value="散歩を。")
+    monkeypatch.setattr(daily.advice, "create", create)
+    with daily.closing(daily.ingest.connect(paths)) as conn:
+        latest = daily.report.daily_summary(conn)["date"]
+    day = datetime.fromisoformat(latest).replace(tzinfo=UTC, hour=7)
+    monkeypatch.setattr(daily, "datetime", Mock(now=lambda zone: day))
+    monkeypatch.setattr(daily, "_awake", lambda paths, now: True)
+    state_path = paths.data_dir / "state/daily.json"
+    assert run("--wait-for-today", "--no-notify") == 0
+    send.assert_called_once()
+    state = json.loads(state_path.read_text())
+    assert state["mailed_wake"] and state["watch_until"]
+    assert schedule.waiting(paths.data_dir, day.date(), day + daily.timedelta(hours=1))
+    assert not schedule.waiting(paths.data_dir, day.date(), day + daily.timedelta(hours=5))
+
+    assert run("--wait-for-today", "--no-notify") == 0  # Nothing new: no second mail.
+    send.assert_called_once()
+
+    # Pretend the first mail covered the night only up to a trip out of bed.
+    early = datetime.fromisoformat(state["mailed_wake"]) - daily.timedelta(hours=2)
+    state_path.write_text(json.dumps(json.loads(state_path.read_text()) | {"mailed_wake": early.isoformat()}))
+    monkeypatch.setattr(daily, "_awake", lambda paths, now: False)
+    assert run("--wait-for-today", "--no-notify") == 0  # Back in bed: wait until up again.
+    assert json.loads(state_path.read_text())["stages"]["mail"] == "waking"
+    send.assert_called_once()
+    monkeypatch.setattr(daily, "_awake", lambda paths, now: True)
+    assert run("--wait-for-today", "--no-notify") == 0
+    assert send.call_count == 2
+    subject, plain, html = send.call_args.args[1]
+    assert subject.startswith("【訂正】") and daily.mail.CORRECTION_NOTE in plain
+    assert create.call_args.kwargs == {"refresh": True}
+    state = json.loads(state_path.read_text())
+    assert state["stages"]["mail"] == "corrected" and state["watch_until"] is None
+    assert state["last_corrected_date"] == latest
+
+    state_path.write_text(json.dumps(state | {"mailed_wake": early.isoformat()}))
+    assert run("--wait-for-today", "--no-notify") == 0  # At most one correction a day.
+    assert send.call_count == 2

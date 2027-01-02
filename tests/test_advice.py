@@ -82,6 +82,9 @@ def test_create_once_per_morning(paths, monkeypatch):
     sent = post.call_args.kwargs["json"]
     assert sent["model"] == "demo" and len(sent["messages"]) == 2
     assert list((paths.data_dir / "llm_log").iterdir())
+    post.return_value = reply("全体として眠れています。")
+    assert advice.create(paths, s, refresh=True) == "全体として眠れています。"  # The correction.
+    assert advice.load(paths, s["date"]) == "全体として眠れています。"
 
 
 def test_mail_shows_advice():

@@ -56,3 +56,5 @@ date	document	sha256	scan_candidates	summary
 2026-12-30	README.md	05d465a1cb9f4fdb398b31120eae3b09b8e0332b51388512a9eb213c8ed7f614	85	第9節の LLM 送信の記述を、毎朝の助言の例外付きに修正
 2026-12-30	docs/privacy-policy.md	f38d1890734331e80ff16c1268ee537182f78970f7b5809f2182709f849684b9	91	AI サービスへの送信に、毎朝の助言を有効にした場合の自動送信と範囲を追記
 2026-12-31	docs/scheduling.md	ad1f9fa5b87c8e4dea2412d3ffa247c9138d2d475c0e19c9518c4667278b6830	41	毎朝の助言の節にダッシュボードでの表示（概要タブ、今日の助言を作るボタン、レポートタブ）を追記。タブ名・ボタン名は画面の表記に一致
+2027-01-02	docs/nas.md	8c437bf4aa34fc0d0a746adec08d215b3950a6039760abd390b9a6400aa3310f	42	手順6に訂正版メール（送信後4時間の見守り、1日1通、助言の書き直し、PHA_CORRECTION_HOURS）を追記。AI は既出、用語は既存の記述に合わせた
+2027-01-02	docs/scheduling.md	279c2a5147ea5b3ce0fc559428ddaee2ff039b016bffb821b2da3526e17302d5	41	メールの節に訂正版の一文と手順6への参照を追記

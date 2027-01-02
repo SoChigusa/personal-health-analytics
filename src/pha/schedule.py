@@ -332,13 +332,25 @@ def retry_interval():
     return timedelta(minutes=int(value))
 
 
-def waiting(data, day):
-    """Whether today's run is still waiting for last night's sleep to arrive."""
+def waiting(data, day, now=None):
+    """Whether today's run should run again soon.
+
+    It waits for last night's sleep to arrive, and for a few hours after the morning mail
+    it watches for the rest of a night that was cut short by a trip out of bed.
+    """
     try:
         state = json.loads((data / "state/daily.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
-    return isinstance(state, dict) and state.get("waiting_date") == day.isoformat()
+    if not isinstance(state, dict):
+        return False
+    if state.get("waiting_date") == day.isoformat():
+        return True
+    try:
+        until = datetime.fromisoformat(state["watch_until"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    return now is not None and now.timestamp() < until.timestamp()
 
 
 def last_run(data, zone):
@@ -393,7 +405,7 @@ def _loop(args):
             now = datetime.now(zone)
             last = last_date(data, zone)
             target = next_run(now, clock, attempted if attempted == now.date() else last)
-            if last == now.date() and waiting(data, now.date()):
+            if last == now.date() and waiting(data, now.date(), now):
                 # Retry until last night's sleep arrives, also after a restart, but never
                 # before PHA_DAILY_TIME. The saved state decides, not this process's memory.
                 retry = max(filter(None, (last_run(data, zone), ran))) + interval
